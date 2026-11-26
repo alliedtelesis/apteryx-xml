@@ -957,13 +957,24 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
             else:
                 res.attrib["help"] = "List of " + node.arg
 
+        # The type and the typedefs it is derived from, down to the built-in type: a
+        # restriction (pattern, length, range) is the nearest one to the leaf
         ntype = node.search_one("type")
-        if ntype and ntype.i_typedef is not None:
+        chain = [ntype] if ntype is not None else []
+        while ntype is not None and ntype.i_typedef is not None:
             ntype = ntype.i_typedef.search_one("type")
+            chain.append(ntype)
+
+        def restriction(keyword):
+            for t in chain:
+                found = t.search_one(keyword) if t is not None else None
+                if found is not None:
+                    return found
+            return None
         if ntype is not None:
             if ntype.arg == "string":
-                npatt = ntype.search_one("pattern")
-                nlen = ntype.search_one("length")
+                npatt = restriction("pattern")
+                nlen = restriction("length")
                 if npatt is not None:
                     res.attrib["pattern"] = npatt.arg
                 elif nlen is not None:
@@ -1004,7 +1015,7 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
                         descr.arg = descr.arg.replace('\r', ' ').replace('\n', ' ')
                         value.attrib["help"] = descr.arg
             elif ntype.arg in ["int8", "int16", "int32", "uint8", "uint16", "uint32"]:
-                range = ntype.search_one("range")
+                range = restriction("range")
                 if range is not None:
                     res.attrib["range"] = explicit_range(ntype.arg, range.arg)
                 elif ntype.arg == "int8":

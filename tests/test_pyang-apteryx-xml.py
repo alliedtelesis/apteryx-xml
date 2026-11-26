@@ -396,3 +396,23 @@ def test_xml_union_enum_values():
     output = pyang(yang, format="apteryx-xml", extra_args=["--enum-name"])
     assert 'pattern="(any|0)|([1-4])"' in output, output
     assert '<VALUE name="any" value="0"' in output, output
+
+
+@pytest.mark.parametrize("leaf_type, attribute, value", [
+    ('port { range "1..65535"; }', "range", "1..65535"),
+    ('name { length "1..8"; }', "pattern", ".{1,8}"),
+    ("short;", "range", "0..1000"),
+    ("shorter;", "range", "0..1000"),
+])
+def test_xml_derived_restrictions(leaf_type, attribute, value):
+    # A restriction on a derived type (or a typedef of a typedef) is the leaf's
+    typedefs = """
+        typedef port { type uint16; }
+        typedef name { type string; }
+        typedef short { type uint16 { range "0..1000"; } }
+        typedef shorter { type short; }
+    """
+    yang = ('module example { namespace "http://example.com/example"; prefix example; ' + typedefs +
+            ' leaf test { type ' + leaf_type + ' } }')
+    output = pyang(yang, format="apteryx-xml")
+    assert f'{attribute}="{value}"' in output, output
