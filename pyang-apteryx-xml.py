@@ -556,11 +556,7 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
             deviations_string = ','.join(lst)
             root.set("deviations", deviations_string)
 
-        # Add any included/imported models
-        for m in module.search("include"):
-            subm = ctx.get_module(m.arg)
-            if subm is not None:
-                modules.append(subm)
+        # Add any imported models (a module's own nodes include its submodules')
         for m in module.search("import"):
             subm = ctx.get_module(m.arg)
             if subm is not None:
@@ -660,7 +656,7 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
         nel, newm, path = self.sample_element(node, elem, module, path)
 
     def node_in_namespace(self, node, ns):
-        chns = node.i_module.search_one('namespace')
+        chns = node.main_module().search_one('namespace')
         if chns is not None and chns == ns:
             return True
         if (hasattr(node, "i_children")):
@@ -860,7 +856,7 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
         # Do not keep this node if it or its children are not in the modules namespace
         if not self.node_in_namespace(node, module.search_one('namespace')):
             return parent, module, None
-        ns = node.i_module.search_one('namespace')
+        ns = node.main_module().search_one('namespace')
         res = etree.SubElement(parent, "{" + ns.arg + "}NODE")
         res.attrib = OrderedDict()
         res.attrib["name"] = node.arg

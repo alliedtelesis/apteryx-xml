@@ -282,3 +282,71 @@ def test_xml_string_length_and_pattern():
     expected = dict_to_xml("example", [{"name": "test", "mode": "rw", "pattern": "[a-z]*"}])
     output = pyang(yang, format="apteryx-xml")
     assert_xml_equal(output, expected)
+
+
+SUBMODULE = """
+submodule example-sub {
+    belongs-to example {
+        prefix example;
+    }
+    container test {
+        leaf one {
+            type string;
+        }
+    }
+}
+"""
+
+
+def test_xml_submodule():
+    # The submodule's nodes are the module's, once
+    yang = """
+    module example {
+        namespace "http://example.com/example";
+        prefix example;
+        include example-sub;
+        leaf two {
+            type string;
+        }
+    }
+    """
+    expected = dict_to_xml("example", [
+        {"name": "test", "children": [{"name": "one", "mode": "rw"}]},
+        {"name": "two", "mode": "rw"},
+    ])
+    output = pyang(yang, format="apteryx-xml", files={"example-sub": SUBMODULE})
+    assert_xml_equal(output, expected)
+
+
+def test_xml_augment_submodule():
+    # An augment of a node a submodule defines
+    yang = """
+    module other {
+        namespace "http://other.com/other";
+        prefix other;
+        import example {
+            prefix example;
+        }
+        augment "/example:test" {
+            leaf three {
+                type string;
+            }
+        }
+    }
+    """
+    module = """
+    module example {
+        namespace "http://example.com/example";
+        prefix example;
+        include example-sub;
+    }
+    """
+    expected = """<?xml version='1.0' encoding='UTF-8'?>
+    <MODULE xmlns="http://other.com/other" xmlns:example="http://example.com/example" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://github.com/alliedtelesis/apteryx-xml https://github.com/alliedtelesis/apteryx-xml/releases/download/v1.2/apteryx.xsd" model="other" namespace="http://other.com/other" prefix="other">
+        <example:NODE name="test">
+            <NODE name="three" mode="rw"/>
+        </example:NODE>
+    </MODULE>
+    """
+    output = pyang(yang, format="apteryx-xml", files={"example": module, "example-sub": SUBMODULE})
+    assert_xml_equal(output, expected)

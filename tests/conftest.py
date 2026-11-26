@@ -57,13 +57,17 @@ def assert_xml_equal(actual, expected):
         raise AssertionError(f"XML mismatch:\n{diff}")
 
 
-def pyang(yang, format="tree", extra_args=None):
+def pyang(yang, format="tree", extra_args=None, files=None):
+    """Run pyang on yang; files are other modules ({name: yang}) it can find"""
     output = ""
-    with tempfile.NamedTemporaryFile(dir="/tmp", delete=False, mode="w", suffix=".yang") as tmp_file:
+    with tempfile.NamedTemporaryFile(dir="/tmp", delete=False, mode="w", suffix=".yang") as tmp_file, \
+            tempfile.TemporaryDirectory() as tmp_dir:
         tmp_file.write(yang)
         tmp_file.flush()
         yang_file = tmp_file.name
-        cmd = ["pyang", "--plugindir", Path(__file__).resolve().parent.parent, "-f", format]
+        for name, text in (files or {}).items():
+            Path(tmp_dir, name + ".yang").write_text(text)
+        cmd = ["pyang", "--plugindir", Path(__file__).resolve().parent.parent, "-f", format, "-p", tmp_dir]
         if extra_args:
             cmd.extend(extra_args)
         cmd.append(str(yang_file))
