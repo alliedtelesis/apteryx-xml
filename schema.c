@@ -4341,8 +4341,14 @@ _sch_json_to_gnode (sch_instance * instance, sch_node * schema, xmlNs *ns,
     /* LEAF-LIST */
     if (sch_is_leaf_list (schema) && json_is_array (json))
     {
-        tree = node = APTERYX_NODE (NULL, g_strdup (name));
+        /* Access is stored on the * node */
         schema = sch_node_child_first (schema);
+        if (!(flags & SCH_F_ALLOW_READONLY) && !sch_is_writable (schema))
+        {
+            ERROR (flags, SCH_E_NOTWRITABLE, "Node \"%s\" not writable\n", name);
+            return NULL;
+        }
+        tree = node = APTERYX_NODE (NULL, g_strdup (name));
         if (json_array_size(json) == 0 )
         {
             DEBUG (flags, "%*s%s%s = (null)\n", depth * 2, " ", depth ? "" : "/", name);

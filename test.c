@@ -426,7 +426,7 @@ void
 test_json_readonly_nodes (void)
 {
     sch_instance *schema = sch_load (TEST_SCHEMA_PATH);
-    sch_node *settings;
+    sch_node *settings, *state;
     json_t *in;
     GNode *tree;
 
@@ -447,8 +447,22 @@ test_json_readonly_nodes (void)
     CU_ASSERT (tree != NULL);
     CU_ASSERT (tree_has_path (tree, "/readonly"));
     apteryx_free_tree (tree);
-
     json_decref (in);
+
+    /* A read-only leaf-list too: its access is on its * node */
+    state = sch_lookup (schema, "/test/state");
+    CU_ASSERT (state != NULL);
+    in = json_loads ("{\"romembers\":[\"a\",\"b\"]}", 0, NULL);
+    tree = sch_json_to_gnode (schema, state, in, SCH_F_JSON_TYPES | SCH_F_JSON_ARRAYS);
+    CU_ASSERT (tree == NULL);
+    CU_ASSERT (sch_last_err () == SCH_E_NOTWRITABLE);
+    tree = sch_json_to_gnode (schema, state, in, SCH_F_JSON_TYPES | SCH_F_JSON_ARRAYS |
+                              SCH_F_ALLOW_READONLY);
+    CU_ASSERT (tree != NULL);
+    CU_ASSERT (tree_has_path (tree, "/romembers/a"));
+    apteryx_free_tree (tree);
+    json_decref (in);
+
     sch_free (schema);
 }
 
