@@ -789,6 +789,26 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
                 parts.append(".{%s,%s}" % (lo, hi))
         return parts[0] if len(parts) == 1 else "(" + "|".join(parts) + ")"
 
+    def enum_values(self, ut):
+        """The (name, stored value) of each enum of an enumeration in a union"""
+        out = []
+        count = 0
+        for enum in ut.substmts:
+            if enum.keyword != "enum":
+                continue
+            val = enum.search_one('value')
+            if val is not None:
+                value = val.arg
+                try:
+                    count = int(val.arg)
+                except ValueError:
+                    pass
+            else:
+                value = enum.arg if self.enum_name else str(count)
+            count = count + 1
+            out.append((enum.arg, value))
+        return out
+
     def union_enum_values(self, ntype, res, ns):
         """Generate VALUE elements for enumeration types within a union."""
         if ntype.arg != 'union':
@@ -843,10 +863,12 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
                     if npatt:
                         patterns.append(f"({npatt.arg})")
                     elif ut.arg == "enumeration":
+                        # Its names, and the values they are stored as
                         enum_names = []
-                        for enum in ut.substmts:
-                            if enum.keyword == "enum":
-                                enum_names.append(re.escape(enum.arg))
+                        for name, value in self.enum_values(ut):
+                            for v in (name, value):
+                                if re.escape(v) not in enum_names:
+                                    enum_names.append(re.escape(v))
                         if enum_names:
                             patterns.append('(' + '|'.join(enum_names) + ')')
                     else:
