@@ -436,3 +436,34 @@ def test_xml_rpc_input_leaf_list():
     output = pyang(yang, format="apteryx-xml")
     print(output)
     assert '<NODE name="*" mode="w" help="List of names"/>' in output
+
+
+def test_xml_list_without_key():
+    # A list without a key has an empty key, so its entries are keyed by their position
+    yang = """
+    module example {
+        namespace "http://example.com/example";
+        prefix example;
+        container test {
+            config false;
+            list hop {
+                leaf type {
+                    type string;
+                }
+            }
+        }
+    }
+    """
+    expected = """<?xml version='1.0' encoding='UTF-8'?>
+    <MODULE xmlns="http://example.com/example" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://github.com/alliedtelesis/apteryx-xml https://github.com/alliedtelesis/apteryx-xml/releases/download/v1.2/apteryx.xsd" model="example" namespace="http://example.com/example" prefix="example">
+        <NODE name="test">
+            <NODE name="hop">
+                <NODE name="*" key="" help="List of hop">
+                    <NODE name="type" mode="r"/>
+                </NODE>
+            </NODE>
+        </NODE>
+    </MODULE>
+    """
+    output = pyang(yang, format="apteryx-xml")
+    assert_xml_equal(output, expected)

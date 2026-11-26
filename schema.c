@@ -3814,6 +3814,17 @@ sch_add_defaults (sch_instance *instance, sch_node *rschema, GNode **tree, GNode
             if (sch_is_list (lschema))
             {
                 keys = sch_list_keys (lschema);
+                if (!keys)
+                {
+                    /* A list without a key (keyed by position): any of its leaves shows an
+                     * entry is there */
+                    for (sch_node *s = sch_node_child_first (sch_node_child_first (lschema)); s;
+                         s = sch_node_next_sibling (s))
+                    {
+                        if (sch_is_leaf (s) && !sch_is_leaf_list (s))
+                            keys = g_list_append (keys, sch_name (s));
+                    }
+                }
                 break;
             }
             lschema = sch_node_parent (lschema);
@@ -4079,7 +4090,11 @@ _sch_gnode_to_json (sch_instance * instance, sch_node * schema, xmlNs *ns, GNode
     else if (sch_is_list (schema) && (flags & SCH_F_JSON_ARRAYS))
     {
         sch_node *kschema = sch_node_child_first (sch_node_child_first(schema));
-        if (kschema && xmlHasProp ((xmlNode *)kschema, (const xmlChar *)"range"))
+        /* A list with an empty key has its entries keyed by their position */
+        char *kattr = (char *) xmlGetProp ((xmlNode *) sch_node_child_first (schema), (xmlChar *) "key");
+        bool keyless = kattr && kattr[0] == '\0';
+        free (kattr);
+        if (keyless || (kschema && xmlHasProp ((xmlNode *)kschema, (const xmlChar *)"range")))
             apteryx_sort_children (node, _sch_strcmp_ll);
         else
             apteryx_sort_children (node, g_strcmp0);
@@ -4383,6 +4398,11 @@ _sch_json_to_gnode (sch_instance * instance, sch_node * schema, xmlNs *ns,
         depth++;
         tree = node = APTERYX_NODE (NULL, g_strdup (name));
         schema = sch_node_child_first (schema);
+        /* A YANG list without a key (rpc input or output, or state) has an empty key: its
+         * entries are keyed by their position, as its first leaf may be missing or repeated */
+        char *kattr = (char *) xmlGetProp ((xmlNode *) schema, (xmlChar *) "key");
+        bool keyless = kattr && kattr[0] == '\0';
+        free (kattr);
         if (json_array_size(json) == 0 )
         {
             node = APTERYX_NODE (tree, NULL);
@@ -4394,7 +4414,8 @@ _sch_json_to_gnode (sch_instance * instance, sch_node * schema, xmlNs *ns,
             const char *subname;
 
             /* Get the key name for this json object and create a GNode with it */
-            char *lkey = generate_list_key_from_json (flags, keys, child);
+            char *lkey = keyless ? g_strdup_printf ("%zu", index) :
+                generate_list_key_from_json (flags, keys, child);
             if (!lkey)
             {
                 apteryx_free_tree (tree);
