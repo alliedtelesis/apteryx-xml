@@ -347,6 +347,22 @@ def regex_for_range(start, end, verbose=False):
 lead_zeros = ""
 
 
+
+# The limits of the 32-bit integer types, which "min" and "max" in a range stand for
+INT_BOUNDS = {"int8": (-128, 127), "int16": (-32768, 32767), "int32": (-2147483648, 2147483647),
+              "uint8": (0, 255), "uint16": (0, 65535), "uint32": (0, 4294967295)}
+
+
+def explicit_range(ytype, yrange):
+    """A range ("1..max | 10") with min and max as the type's limits ("1..255|10")"""
+    low, high = INT_BOUNDS[ytype]
+    parts = []
+    for part in yrange.split("|"):
+        limits = [v.strip() for v in part.split("..")]
+        limits = [str(low) if v == "min" else str(high) if v == "max" else v for v in limits]
+        parts.append("..".join(limits))
+    return "|".join(parts)
+
 class RegexForRange():
     def __init__(self, start, end):
         self.start = start
@@ -723,7 +739,7 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
             range = ntype.search_one("range")
             if range is not None:
                 # Handles split ranges like "0 | 10..525600"
-                range_parts = [p.strip() for p in range.arg.split('|')]
+                range_parts = [p.strip() for p in explicit_range(ntype.arg, range.arg).split('|')]
                 rfr_list = []
                 for part in range_parts:
                     if '..' in part:
@@ -968,7 +984,7 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
             elif ntype.arg in ["int8", "int16", "int32", "uint8", "uint16", "uint32"]:
                 range = ntype.search_one("range")
                 if range is not None:
-                    res.attrib["range"] = range.arg
+                    res.attrib["range"] = explicit_range(ntype.arg, range.arg)
                 elif ntype.arg == "int8":
                     res.attrib["range"] = "-128..127"
                 elif ntype.arg == "int16":
