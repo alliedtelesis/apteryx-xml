@@ -162,6 +162,13 @@
         </NODE>
       </NODE>
     </NODE>
+    <NODE name="hops" help="This is a list without a key">
+      <NODE name="*" mode="rw" key="" help="List of hops">
+        <NODE name="type" mode="rw" help="type"/>
+        <NODE name="address" mode="rw" help="address"/>
+        <NODE name="metric" mode="rw" default="5" help="metric" range="0..255"/>
+      </NODE>
+    </NODE>
     <NODE name="friends" help="This is a list with 2 keys">
       <NODE name="*" mode="rw" key="name age" help="The friends entry with key name age">
         <NODE name="name" mode="rw" help="name"/>

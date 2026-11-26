@@ -957,6 +957,9 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
                 res.attrib["key"] = key.arg
                 res.attrib["help"] = "The " + node.arg + " entry with key " + key.arg
             else:
+                if node.keyword == "list":
+                    # An empty key: the entries are keyed by their position
+                    res.attrib["key"] = ""
                 res.attrib["help"] = "List of " + node.arg
 
         # The type and the typedefs it is derived from, down to the built-in type: a

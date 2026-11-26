@@ -549,6 +549,66 @@ test_conditions_empty_data (void)
 }
 
 void
+test_json_keyless_list (void)
+{
+    const char *json_in = "{\"hops\":[{\"type\":\"ip\",\"address\":\"a\"},"
+                          "{\"type\":\"ip\",\"address\":\"b\"},{\"address\":\"c\"}]}";
+    sch_instance *schema = sch_load (TEST_SCHEMA_PATH);
+    sch_node *test;
+    json_t *in;
+    GNode *tree;
+
+    CU_ASSERT (schema != NULL);
+    if (!schema)
+        return;
+    test = sch_lookup (schema, "/test");
+    CU_ASSERT (test != NULL);
+    in = json_loads (json_in, 0, NULL);
+
+    /* A list with an empty key has its entries keyed by their position: none are lost
+     * to a repeated first leaf, and none are refused for missing it */
+    tree = sch_json_to_gnode (schema, test, in, SCH_F_JSON_ARRAYS | SCH_F_JSON_TYPES);
+    CU_ASSERT (tree != NULL);
+    CU_ASSERT (tree_has_path (tree, "/hops/0/type"));
+    CU_ASSERT (tree_has_path (tree, "/hops/0/address"));
+    CU_ASSERT (tree_has_path (tree, "/hops/1/address"));
+    CU_ASSERT (tree_has_path (tree, "/hops/2/address"));
+    CU_ASSERT (!tree_has_path (tree, "/hops/ip"));
+    apteryx_free_tree (tree);
+    json_decref (in);
+
+    /* And back, in their order: 12 entries, so "10" and "11" are not before "2" */
+    GString *many = g_string_new ("{\"hops\":[");
+    for (int i = 0; i < 12; i++)
+        g_string_append_printf (many, "%s{\"type\":\"ip\",\"address\":\"%d\"}", i ? "," : "", i);
+    g_string_append (many, "]}");
+    in = json_loads (many->str, 0, NULL);
+    g_string_free (many, true);
+    tree = sch_json_to_gnode (schema, test, in, SCH_F_JSON_ARRAYS | SCH_F_JSON_TYPES);
+    CU_ASSERT (tree != NULL);
+    json_decref (in);
+    GNode *hops = apteryx_find_child (tree, "hops");
+    CU_ASSERT (hops != NULL);
+    json_t *out = hops ? sch_gnode_to_json (schema, sch_lookup (schema, "/test/hops"), hops,
+                                            SCH_F_JSON_ARRAYS | SCH_F_JSON_TYPES) : NULL;
+    json_t *array = out ? json_object_get (out, "hops") : NULL;
+    CU_ASSERT (json_array_size (array) == 12);
+    for (size_t i = 0; i < json_array_size (array); i++)
+    {
+        char expected[8];
+        sprintf (expected, "%zu", i);
+        const char *address = json_string_value (json_object_get (json_array_get (array, i), "address"));
+        CU_ASSERT (g_strcmp0 (address, expected) == 0);
+        if (g_strcmp0 (address, expected) != 0)
+            printf ("\n  entry %zu is address %s\n", i, address);
+    }
+    json_decref (out);
+    apteryx_free_tree (tree);
+
+    sch_free (schema);
+}
+
+void
 test_schema_operations (void)
 {
     const char *xml = "<?xml version='1.0' encoding='UTF-8'?>\n"
@@ -833,6 +893,7 @@ CU_TestInfo tests_lua[] = {
     {"json list keys", test_json_list_keys},
     {"pattern with alternatives", test_pattern_alternatives},
     {"conditions on empty data", test_conditions_empty_data},
+    {"json keyless list", test_json_keyless_list},
     {"schema operations", test_schema_operations},
     {"path key with reserved chars", test_path_key_with_reserved_chars},
     {"path reserved chars not writable", test_path_reserved_chars_not_writable},
