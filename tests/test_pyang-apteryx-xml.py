@@ -228,7 +228,8 @@ def test_xml_union_range_enum():
             'uint16 { range "0 | 1..35537 | 35539..35540"; }',
             'enumeration { enum  none { description "do not use this feature"; } } '])]).render()
     print(yang)
-    expected = dict_to_xml("example", [{"name": "test", "mode": "rw", "pattern": "(0|([1-9][0-9]{0,3}|[12][0-9]{4}|3[0-4][0-9]{3}|35[0-4][0-9]{2}|355[0-2][0-9]|3553[0-7])|355(39|40))|(none)", "children":[{"tag": "VALUE", "name": "none", "value": "0", "help": "do not use this feature"}]}])
+    # none is stored as 0, which its pattern accepts
+    expected = dict_to_xml("example", [{"name": "test", "mode": "rw", "pattern": "(0|([1-9][0-9]{0,3}|[12][0-9]{4}|3[0-4][0-9]{3}|35[0-4][0-9]{2}|355[0-2][0-9]|3553[0-7])|355(39|40))|(none|0)", "children":[{"tag": "VALUE", "name": "none", "value": "0", "help": "do not use this feature"}]}])
     output = pyang(yang, format="apteryx-xml")
     assert_xml_equal(output, expected)
 
@@ -372,3 +373,26 @@ def test_xml_range_min_max(ytype, range, low, high):
     """
     explicit = yang.replace(range, f"{low}..{high}")
     assert_xml_equal(pyang(yang, format="apteryx-xml"), pyang(explicit, format="apteryx-xml"))
+
+
+def test_xml_union_enum_values():
+    # An enum in a union is stored as its value, which its pattern accepts too
+    yang = """
+    module example {
+        namespace "http://example.com/example";
+        prefix example;
+        leaf test {
+            type union {
+                type enumeration {
+                    enum any { value 0; }
+                }
+                type uint8 {
+                    range "1..4";
+                }
+            }
+        }
+    }
+    """
+    output = pyang(yang, format="apteryx-xml", extra_args=["--enum-name"])
+    assert 'pattern="(any|0)|([1-4])"' in output, output
+    assert '<VALUE name="any" value="0"' in output, output
