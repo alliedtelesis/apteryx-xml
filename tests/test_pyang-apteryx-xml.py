@@ -350,3 +350,25 @@ def test_xml_augment_submodule():
     """
     output = pyang(yang, format="apteryx-xml", files={"example": module, "example-sub": SUBMODULE})
     assert_xml_equal(output, expected)
+
+
+@pytest.mark.parametrize("ytype, range, low, high", [
+    ("uint8", "min..10", 0, 10),
+    ("uint32", "484..max", 484, 4294967295),
+    ("int8", "min..max", -128, 127),
+])
+def test_xml_range_min_max(ytype, range, low, high):
+    # A range limit may be the type's own minimum or maximum
+    yang = f"""
+    module example {{
+        namespace "http://example.com/example";
+        prefix example;
+        leaf test {{
+            type {ytype} {{
+                range "{range}";
+            }}
+        }}
+    }}
+    """
+    explicit = yang.replace(range, f"{low}..{high}")
+    assert_xml_equal(pyang(yang, format="apteryx-xml"), pyang(explicit, format="apteryx-xml"))
