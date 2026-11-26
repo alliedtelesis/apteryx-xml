@@ -4288,7 +4288,8 @@ generate_list_key_from_json (int flags, GList *keys, json_t *json)
         }
         char *value = decode_json_type (kjson);
         char *escaped = escape_slash (value);
-        if (lkey->len)
+        /* Every key after the first is separated, even if one is empty */
+        if (key != keys)
             g_string_append_c (lkey, '_');
         g_string_append (lkey, escaped);
         free (escaped);
