@@ -136,6 +136,7 @@
       </NODE>
     </NODE>
     <NODE name="patterns">
+      <NODE name="alternatives" mode="rw" help="numbers or letters" pattern="[0-9]+|[a-z]+"/>
       <NODE name="variable_1" mode="rw" help="variable to test /(flash|card|usb):/?[\.A-Za-z0-9_\-]{1,251}\.cfg/" pattern="(flash|card|usb):/?[\.A-Za-z0-9_\-]{1,251}\.cfg"/>
     </NODE>
     <NODE name="objects" help="A generic object">
