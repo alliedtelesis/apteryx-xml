@@ -4520,6 +4520,19 @@ sch_json_to_gnode (sch_instance * instance, sch_node * schema, json_t * json, in
  * parent - the place in the tree we are currently working from
  */
 static bool
+_sch_has_data (GNode *node)
+{
+    if (APTERYX_HAS_VALUE (node))
+        return APTERYX_VALUE (node) && ((char *) APTERYX_VALUE (node))[0] != '\0';
+    for (GNode *child = node->children; child; child = child->next)
+    {
+        if (_sch_has_data (child))
+            return true;
+    }
+    return false;
+}
+
+static bool
 _sch_apply_conditions (sch_instance * instance, sch_node * schema, GNode * root, GNode * parent, int flags)
 {
     char *name = sch_name (schema);
@@ -4582,8 +4595,10 @@ _sch_apply_conditions (sch_instance * instance, sch_node * schema, GNode * root,
         }
     }
 
-    /* Check the YANG condition if we have a node with a child with data */
-    if (child && child->children && child->children->data && ((char *) child->children->data)[0] != '\0')
+    /* Check the YANG condition if we have a node with data: a leaf with a value, or a
+     * container or list with one somewhere below it (not just the empty values a
+     * replace adds to delete what is missing) */
+    if (child && _sch_has_data (child))
     {
         sch_check_condition (schema, child, flags, &path, &condition);
         if (condition)

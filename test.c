@@ -520,6 +520,35 @@ test_pattern_alternatives (void)
 }
 
 void
+test_conditions_empty_data (void)
+{
+    sch_instance *schema = sch_load (TEST_SCHEMA_PATH);
+    GNode *root, *cat, *house;
+
+    CU_ASSERT (schema != NULL);
+    if (!schema)
+        return;
+    sch_condition_register (false, false);
+
+    /* A cat's houses (when ../name = 'dog') with only the empty values a replace adds,
+     * to delete what is missing, holds no data: its condition is not checked */
+    root = APTERYX_NODE (NULL, g_strdup ("/test"));
+    cat = APTERYX_NODE (APTERYX_NODE (APTERYX_NODE (root, g_strdup ("animals")),
+                                      g_strdup ("animal")), g_strdup ("cat"));
+    APTERYX_LEAF (cat, g_strdup ("name"), g_strdup ("cat"));
+    house = APTERYX_NODE (APTERYX_NODE (cat, g_strdup ("houses")), g_strdup ("house"));
+    APTERYX_LEAF (house, g_strdup ("kennel"), g_strdup (""));
+    CU_ASSERT (sch_apply_conditions (schema, NULL, root, 0));
+
+    /* With a value, it is */
+    APTERYX_LEAF (house, g_strdup ("hutch"), g_strdup ("hutch"));
+    CU_ASSERT (!sch_apply_conditions (schema, NULL, root, 0));
+    apteryx_free_tree (root);
+
+    sch_free (schema);
+}
+
+void
 test_schema_operations (void)
 {
     const char *xml = "<?xml version='1.0' encoding='UTF-8'?>\n"
@@ -803,6 +832,7 @@ CU_TestInfo tests_lua[] = {
     {"json readonly nodes", test_json_readonly_nodes},
     {"json list keys", test_json_list_keys},
     {"pattern with alternatives", test_pattern_alternatives},
+    {"conditions on empty data", test_conditions_empty_data},
     {"schema operations", test_schema_operations},
     {"path key with reserved chars", test_path_key_with_reserved_chars},
     {"path reserved chars not writable", test_path_reserved_chars_not_writable},
