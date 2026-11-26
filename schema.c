@@ -2083,7 +2083,7 @@ _sch_validate_pattern (sch_node * node, const char *value, int flags)
             char message[100];
             regex_t *regex_obj = NULL;
             int rc;
-            char *d_pattern = g_strdup_printf ("^%s$", pattern);
+            char *d_pattern = g_strdup_printf ("^(%s)$", pattern);
 
             regex_obj = g_malloc0 (sizeof (regex_t));
             rc = regcomp (regex_obj, d_pattern, REG_EXTENDED);

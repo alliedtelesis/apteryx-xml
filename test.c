@@ -484,6 +484,28 @@ test_json_list_keys (void)
 }
 
 void
+test_pattern_alternatives (void)
+{
+    sch_instance *schema = sch_load (TEST_SCHEMA_PATH);
+    sch_node *node;
+
+    CU_ASSERT (schema != NULL);
+    if (!schema)
+        return;
+    node = sch_lookup (schema, "/test/patterns/alternatives");
+    CU_ASSERT (node != NULL);
+
+    /* The whole value matches one of the alternatives */
+    CU_ASSERT (sch_validate_pattern (node, "123"));
+    CU_ASSERT (sch_validate_pattern (node, "abc"));
+    CU_ASSERT (!sch_validate_pattern (node, "123abc"));
+    CU_ASSERT (!sch_validate_pattern (node, "123!"));
+    CU_ASSERT (!sch_validate_pattern (node, "!abc"));
+
+    sch_free (schema);
+}
+
+void
 test_schema_operations (void)
 {
     const char *xml = "<?xml version='1.0' encoding='UTF-8'?>\n"
@@ -766,6 +788,7 @@ CU_TestInfo tests_lua[] = {
     {"schema names", test_schema_names},
     {"json readonly nodes", test_json_readonly_nodes},
     {"json list keys", test_json_list_keys},
+    {"pattern with alternatives", test_pattern_alternatives},
     {"schema operations", test_schema_operations},
     {"path key with reserved chars", test_path_key_with_reserved_chars},
     {"path reserved chars not writable", test_path_reserved_chars_not_writable},
