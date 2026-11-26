@@ -453,6 +453,37 @@ test_json_readonly_nodes (void)
 }
 
 void
+test_json_list_keys (void)
+{
+    sch_instance *schema = sch_load (TEST_SCHEMA_PATH);
+    sch_node *test;
+    json_t *in;
+    GNode *tree;
+
+    CU_ASSERT (schema != NULL);
+    if (!schema)
+        return;
+    test = sch_lookup (schema, "/test");
+    CU_ASSERT (test != NULL);
+
+    /* An entry of a list with two keys is keyed by both */
+    in = json_loads ("{\"friends\":[{\"name\":\"bob\",\"age\":10}]}", 0, NULL);
+    tree = sch_json_to_gnode (schema, test, in, SCH_F_JSON_TYPES);
+    CU_ASSERT (tree_has_path (tree, "/friends/bob_10"));
+    apteryx_free_tree (tree);
+    json_decref (in);
+
+    /* ... even when the first is empty */
+    in = json_loads ("{\"friends\":[{\"name\":\"\",\"age\":10}]}", 0, NULL);
+    tree = sch_json_to_gnode (schema, test, in, SCH_F_JSON_TYPES);
+    CU_ASSERT (tree_has_path (tree, "/friends/_10"));
+    apteryx_free_tree (tree);
+    json_decref (in);
+
+    sch_free (schema);
+}
+
+void
 test_schema_operations (void)
 {
     const char *xml = "<?xml version='1.0' encoding='UTF-8'?>\n"
@@ -734,6 +765,7 @@ CU_TestInfo tests_lua[] = {
     {"lua api set performance", test_lua_api_perf_set},
     {"schema names", test_schema_names},
     {"json readonly nodes", test_json_readonly_nodes},
+    {"json list keys", test_json_list_keys},
     {"schema operations", test_schema_operations},
     {"path key with reserved chars", test_path_key_with_reserved_chars},
     {"path reserved chars not writable", test_path_reserved_chars_not_writable},
