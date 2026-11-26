@@ -416,3 +416,23 @@ def test_xml_derived_restrictions(leaf_type, attribute, value):
             ' leaf test { type ' + leaf_type + ' } }')
     output = pyang(yang, format="apteryx-xml")
     assert f'{attribute}="{value}"' in output, output
+
+
+def test_xml_rpc_input_leaf_list():
+    # An rpc's input leaf-list is writable, as an input leaf is
+    yang = """
+    module example {
+        namespace "http://example.com/example";
+        prefix example;
+        rpc test {
+            input {
+                leaf-list names {
+                    type string;
+                }
+            }
+        }
+    }
+    """
+    output = pyang(yang, format="apteryx-xml")
+    print(output)
+    assert '<NODE name="*" mode="w" help="List of names"/>' in output

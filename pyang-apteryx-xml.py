@@ -949,6 +949,8 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
             if node.keyword == "leaf-list":
                 if node.i_config:
                     res.attrib["mode"] = "rw"
+                elif self.node_descendant_of(node, "input"):
+                    res.attrib["mode"] = "w"
                 else:
                     res.attrib["mode"] = "r"
             if key is not None:
