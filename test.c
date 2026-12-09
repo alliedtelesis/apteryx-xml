@@ -38,6 +38,7 @@
 #define APTERYX_XML_JSON
 #include <jansson.h>
 #include <apteryx.h>
+#include <glib/gstdio.h>
 #include "apteryx-xml.h"
 
 #define TEST_PATH           "/test"
@@ -519,6 +520,220 @@ test_pattern_alternatives (void)
     sch_free (schema);
 }
 
+/* Write a file in a directory */
+static void
+write_test_file (const char *dir, const char *name, const char *contents)
+{
+    gchar *path = g_build_filename (dir, name, NULL);
+    CU_ASSERT (g_file_set_contents (path, contents, -1, NULL));
+    g_free (path);
+}
+
+static void
+remove_test_dir (const char *dir)
+{
+    GDir *d = g_dir_open (dir, 0, NULL);
+    const char *name;
+
+    while (d && (name = g_dir_read_name (d)))
+    {
+        gchar *path = g_build_filename (dir, name, NULL);
+        g_remove (path);
+        g_free (path);
+    }
+    if (d)
+        g_dir_close (d);
+    g_rmdir (dir);
+}
+
+#define FEAT_MODULE_START(model, prefix) \
+    "<?xml version='1.0' encoding='UTF-8'?>\n" \
+    "<MODULE xmlns=\"http://test.com/ns/yang/" model "\"\n" \
+    "        xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n" \
+    "        model=\"" model "\" prefix=\"" prefix "\" organization=\"Test Ltd\"\n" \
+    "        version=\"2026-12-09\" features=\"built-in\">\n"
+
+static const char *feat_model =
+    FEAT_MODULE_START ("feat", "ft")
+    "  <NODE name=\"feat\" help=\"features\">\n"
+    "    <NODE name=\"plain\" mode=\"rw\" help=\"no if-feature\"/>\n"
+    "    <NODE name=\"one\" if-feature=\"one\" mode=\"rw\" help=\"one\"/>\n"
+    "    <NODE name=\"prefixed\" if-feature=\"ft:one\" mode=\"rw\" help=\"one, prefixed\"/>\n"
+    "    <NODE name=\"not-one\" if-feature=\"not one\" mode=\"rw\" help=\"not one\"/>\n"
+    "    <NODE name=\"one-and-two\" if-feature=\"one and two\" mode=\"rw\" help=\"both\"/>\n"
+    "    <NODE name=\"one-or-two\" if-feature=\"one or two\" mode=\"rw\" help=\"either\"/>\n"
+    "    <NODE name=\"grouped\" if-feature=\"(two or three) and not(four)\" mode=\"rw\" help=\"grouped\"/>\n"
+    "    <NODE name=\"two\" if-feature=\"two\" help=\"two\">\n"
+    "      <NODE name=\"leaf\" mode=\"rw\" help=\"inside two\"/>\n"
+    "    </NODE>\n"
+    "    <NODE name=\"time\" if-feature=\"time\" mode=\"rw\" help=\"not one-time\"/>\n"
+    "  </NODE>\n"
+    "</MODULE>\n";
+
+static const char *gated_model =
+    FEAT_MODULE_START ("gated", "gt")
+    "  <NODE name=\"gated\" if-feature=\"gated\" help=\"all of it\">\n"
+    "    <NODE name=\"leaf\" mode=\"rw\" help=\"leaf\"/>\n"
+    "  </NODE>\n"
+    "</MODULE>\n";
+
+static const char *declared_model =
+    "<?xml version='1.0' encoding='UTF-8'?>\n"
+    "<MODULE xmlns=\"http://test.com/ns/yang/declared\"\n"
+    "        model=\"declared\" prefix=\"dc\" version=\"2026-12-09\"\n"
+    "        features=\"five,one,six\">\n"
+    "  <NODE name=\"declared\" help=\"declared\">\n"
+    "    <NODE name=\"one\" if-feature=\"one\" mode=\"rw\" help=\"one\"/>\n"
+    "    <NODE name=\"other\" if-feature=\"ft:two\" mode=\"rw\" help=\"another module's\"/>\n"
+    "  </NODE>\n"
+    "</MODULE>\n";
+
+/* A table of modules and their features, as sch_load_modules takes, from
+ * "model=feature,feature model=..." */
+static GHashTable *
+modules_table (const char *spec)
+{
+    GHashTable *modules = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+                                                 (GDestroyNotify) g_hash_table_destroy);
+    gchar **items = g_strsplit (spec, " ", -1);
+
+    for (int i = 0; items[i]; i++)
+    {
+        gchar **parts = g_strsplit (items[i], "=", 2);
+        GHashTable *features = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+        gchar **names = g_strsplit (parts[1] ? parts[1] : "", ",", -1);
+
+        for (int j = 0; names[j]; j++)
+        {
+            if (names[j][0])
+                g_hash_table_add (features, g_strdup (names[j]));
+        }
+        g_hash_table_insert (modules, g_strdup (parts[0]), features);
+        g_strfreev (names);
+        g_strfreev (parts);
+    }
+    g_strfreev (items);
+    return modules;
+}
+
+static sch_instance *
+load_modules (const char *dir, const char *spec)
+{
+    GHashTable *modules = modules_table (spec);
+    sch_instance *schema = sch_load_modules (dir, modules);
+
+    g_hash_table_destroy (modules);
+    return schema;
+}
+
+static const char *
+model_features (sch_instance *schema, const char *model)
+{
+    for (GList *iter = sch_get_loaded_models (schema); iter; iter = iter->next)
+    {
+        sch_loaded_model *loaded = iter->data;
+        if (g_strcmp0 (loaded->model, model) == 0)
+            return loaded->features ? loaded->features : "";
+    }
+    return NULL;
+}
+
+void
+test_schema_load_modules (void)
+{
+    gchar *dir = g_dir_make_tmp ("features-XXXXXX", NULL);
+    sch_instance *schema;
+
+    CU_ASSERT (dir != NULL);
+    if (!dir)
+        return;
+    write_test_file (dir, "feat.xml", feat_model);
+    write_test_file (dir, "gated.xml", gated_model);
+    write_test_file (dir, "declared.xml", declared_model);
+    write_test_file (dir, "native.xml",
+                     "<?xml version='1.0' encoding='UTF-8'?>\n"
+                     "<MODULE xmlns=\"https://github.com/alliedtelesis/apteryx\">\n"
+                     "  <NODE name=\"native\" mode=\"rw\" help=\"in no model\"/>\n"
+                     "</MODULE>\n");
+
+    /* Each module with the features of it enabled */
+    schema = load_modules (dir, "feat=one,two gated=gated declared=one");
+    CU_ASSERT (schema != NULL);
+    CU_ASSERT (sch_has_features (schema));
+    CU_ASSERT (sch_lookup (schema, "/feat/plain") != NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/one") != NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/prefixed") != NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/not-one") == NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/one-and-two") != NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/one-or-two") != NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/grouped") != NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/two/leaf") != NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/time") == NULL);
+    CU_ASSERT (sch_lookup (schema, "/gated/leaf") != NULL);
+    /* Each model lists the enabled features it declares or uses */
+    CU_ASSERT_STRING_EQUAL (model_features (schema, "feat"), "one,two");
+    CU_ASSERT_STRING_EQUAL (model_features (schema, "gated"), "gated");
+    /* Another module's feature is not listed for this one */
+    CU_ASSERT (sch_lookup (schema, "/declared/other") != NULL);
+    CU_ASSERT_STRING_EQUAL (model_features (schema, "declared"), "one");
+    sch_free (schema);
+
+    /* A model lists the enabled features it declares, used or not */
+    schema = load_modules (dir, "declared=five,one feat=built-in,one");
+    CU_ASSERT_STRING_EQUAL (model_features (schema, "declared"), "five,one");
+    CU_ASSERT_STRING_EQUAL (model_features (schema, "feat"), "built-in,one");
+    sch_free (schema);
+    schema = load_modules (dir, "declared=six feat=built-in");
+    CU_ASSERT_STRING_EQUAL (model_features (schema, "declared"), "six");
+    CU_ASSERT_STRING_EQUAL (model_features (schema, "feat"), "built-in");
+    sch_free (schema);
+
+    /* A feature is enabled only in the module it is listed for */
+    schema = load_modules (dir, "feat=three gated=one");
+    CU_ASSERT (schema != NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/one") == NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/not-one") != NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/one-or-two") == NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/grouped") != NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/two") == NULL);
+    CU_ASSERT_STRING_EQUAL (model_features (schema, "feat"), "three");
+    /* A model with nothing left is left out */
+    CU_ASSERT (sch_lookup (schema, "/gated") == NULL);
+    CU_ASSERT (model_features (schema, "gated") == NULL);
+    sch_free (schema);
+
+    /* "not" applies to the group that follows */
+    schema = load_modules (dir, "feat=three,four");
+    CU_ASSERT (sch_lookup (schema, "/feat/grouped") == NULL);
+    sch_free (schema);
+
+    /* A module that is not listed is not loaded */
+    schema = load_modules (dir, "feat");
+    CU_ASSERT (sch_lookup (schema, "/feat/plain") != NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/one") == NULL);
+    CU_ASSERT (sch_lookup (schema, "/declared") == NULL);
+    CU_ASSERT (model_features (schema, "declared") == NULL);
+    /* What is in no model is loaded, as a YANG library cannot list it */
+    CU_ASSERT (sch_lookup (schema, "/native") != NULL);
+    CU_ASSERT_STRING_EQUAL (model_features (schema, "feat"), "");
+    sch_free (schema);
+
+    /* No table: every module, with every feature */
+    schema = sch_load_modules (dir, NULL);
+    CU_ASSERT (schema != NULL);
+    CU_ASSERT (!sch_has_features (schema));
+    CU_ASSERT (sch_lookup (schema, "/feat/one") != NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/not-one") == NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/grouped") == NULL);
+    CU_ASSERT (sch_lookup (schema, "/gated/leaf") != NULL);
+    CU_ASSERT_STRING_EQUAL (model_features (schema, "feat"), "built-in,four,one,three,time,two");
+    CU_ASSERT_STRING_EQUAL (model_features (schema, "declared"), "five,one,six");
+    sch_free (schema);
+
+    remove_test_dir (dir);
+    g_free (dir);
+}
+
 void
 test_schema_ref (void)
 {
@@ -531,6 +746,33 @@ test_schema_ref (void)
     CU_ASSERT (sch_ref (schema) == schema);
     sch_free (schema);
     CU_ASSERT (sch_lookup (schema, "/test/settings") != NULL);
+    sch_free (schema);
+}
+
+void
+test_conditions_if_feature (void)
+{
+    sch_instance *schema;
+
+    sch_condition_register (false, false);
+
+    /* Whole names of the features enabled, and only those */
+    schema = load_modules (TEST_SCHEMA_PATH, "testing=test-time,dummy");
+    CU_ASSERT (schema != NULL);
+    CU_ASSERT (sch_process_condition (schema, NULL, "/test/settings/testtime",
+                                      "if-feature(test-time)"));
+    CU_ASSERT (sch_process_condition (schema, NULL, "/test/settings/testtime",
+                                      "if-feature(testing:dummy)"));
+    CU_ASSERT (!sch_process_condition (schema, NULL, "/test/settings/testtime",
+                                       "if-feature(time)"));
+    CU_ASSERT (!sch_process_condition (schema, NULL, "/test/settings/testtime",
+                                       "if-feature(dum)"));
+    sch_free (schema);
+
+    /* With no table, every feature */
+    schema = sch_load (TEST_SCHEMA_PATH);
+    CU_ASSERT (sch_process_condition (schema, NULL, "/test/settings/testtime",
+                                      "if-feature(magic)"));
     sch_free (schema);
 }
 
@@ -904,7 +1146,9 @@ CU_TestInfo tests_lua[] = {
     {"lua api get performance", test_lua_api_perf_get},
     {"lua api set performance", test_lua_api_perf_set},
     {"schema names", test_schema_names},
+    {"schema load modules", test_schema_load_modules},
     {"schema ref", test_schema_ref},
+    {"conditions if-feature", test_conditions_if_feature},
     {"json readonly nodes", test_json_readonly_nodes},
     {"json list keys", test_json_list_keys},
     {"pattern with alternatives", test_pattern_alternatives},
