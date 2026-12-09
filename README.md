@@ -199,6 +199,18 @@ every model that declares it, `model:name` only in that model), and
 tree into another. So whatever decides what a device offers writes
 `/yang-library`, and every server loads what it lists.
 
+`apteryx-yang-library` writes the YANG library of the models in a path, with
+the features named on its command line enabled (a name in every model that
+declares it, `model:name` only in that model; with none named, every feature),
+leaving out the models named with `-x`. It writes only what changed, and
+nothing if nothing did, and prints the content-id; `-n` prints the YANG library
+instead of writing it. Whatever decides what a device offers runs it when that
+changes, and on a system where nothing does it is run once at boot:
+
+```
+apteryx-yang-library -m /etc/apteryx/schema ntp radius ietf-system:local-users
+```
+
 A model's `features` are those it declares (the pyang plugin writes them all);
 once loaded, they are those of them that are enabled, as the servers advertise
 them. pyang's `--features` is deprecated: it leaves out the nodes of the
