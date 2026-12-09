@@ -48,7 +48,7 @@ endif
 EXTRA_CFLAGS += -DHAVE_LIBXML2 $(shell $(PKG_CONFIG) --cflags libxml-2.0 jansson)
 EXTRA_LDFLAGS += $(shell $(PKG_CONFIG) --libs libxml-2.0 jansson)
 
-all: libapteryx-xml.so libapteryx-schema.so apteryx/xml.so yang/ietf-yang-library.xml
+all: libapteryx-xml.so libapteryx-schema.so apteryx/xml.so apteryx-yang-library yang/ietf-yang-library.xml
 
 libapteryx-schema.so.$(ABI_VERSION): schema.o  sch_xpath.o sch_conditions.o sch_yang_library.o
 	@echo "Creating library "$@""
@@ -61,6 +61,10 @@ libapteryx-xml.so.$(ABI_VERSION): libapteryx-schema.so
 libapteryx-xml.so.$(ABI_VERSION): lua.o
 	@echo "Creating library "$@""
 	$(Q)$(CC) -shared $(LDFLAGS) -o $@ $< $(EXTRA_LDFLAGS) -L. -lapteryx-schema -Wl,-soname,$@
+
+apteryx-yang-library: apteryx-yang-library.o libapteryx-schema.so
+	@echo "Building $@"
+	$(Q)$(CC) $(LDFLAGS) -o $@ $< $(EXTRA_LDFLAGS) -L. -lapteryx-schema
 
 # The YANG library model (ietf-yang-library), that the servers serve
 yang/ietf-yang-library.xml: yang/ietf-yang-library.yang pyang-apteryx-xml.py
@@ -109,6 +113,7 @@ install: all
 	$(Q)install -D libapteryx-schema.so.$(ABI_VERSION) $(DESTDIR)/$(PREFIX)/$(LIBDIR)/
 	$(Q)ln -s libapteryx-xml.so.$(ABI_VERSION) $(DESTDIR)/$(PREFIX)/$(LIBDIR)/libapteryx-xml.so
 	$(Q)ln -s libapteryx-schema.so.$(ABI_VERSION) $(DESTDIR)/$(PREFIX)/$(LIBDIR)/libapteryx-schema.so
+	$(Q)install -D apteryx-yang-library $(DESTDIR)/$(PREFIX)/bin/apteryx-yang-library
 	$(Q)install -d $(DESTDIR)/$(PREFIX)/include
 	$(Q)install -D apteryx-xml.h $(DESTDIR)/$(PREFIX)/include/
 	$(Q)install -d $(DESTDIR)/$(PREFIX)/lib/pkgconfig/
@@ -116,6 +121,6 @@ install: all
 
 clean:
 	@echo "Cleaning..."
-	@rm -fr libapteryx-schema.so* libapteryx-xml.so* apteryx/xml.so yang/ietf-yang-library.xml unittest *.o
+	@rm -fr libapteryx-schema.so* libapteryx-xml.so* apteryx/xml.so apteryx-yang-library yang/ietf-yang-library.xml unittest *.o
 
 .PHONY: all clean
