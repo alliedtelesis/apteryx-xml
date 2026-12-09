@@ -935,6 +935,214 @@ test_schema_ref (void)
     sch_free (schema);
 }
 
+/* Run apteryx-yang-library on the models in a directory, giving its exit
+ * status, and what it printed (if out) */
+static int
+run_yang_library_tool (const char *dir, const char *args, gchar **out)
+{
+    gchar *cmd = g_strdup_printf ("./apteryx-yang-library -m %s %s", dir, args);
+    gchar *output = NULL;
+    gint status = -1;
+    bool ran = g_spawn_command_line_sync (cmd, &output, NULL, &status, NULL);
+
+    g_free (cmd);
+    if (out)
+        *out = output ? g_strchomp (output) : NULL;
+    else
+        g_free (output);
+    return ran && WIFEXITED (status) ? WEXITSTATUS (status) : -1;
+}
+
+#define TOOL_MODULE "/yang-library/module-set/common/module/"
+
+/* A directory with the models the tool tests use, and no YANG library */
+static gchar *
+yang_library_tool_setup (void)
+{
+    gchar *dir = g_dir_make_tmp ("features-XXXXXX", NULL);
+
+    if (dir)
+    {
+        write_test_file (dir, "feat.xml", feat_model);
+        write_test_file (dir, "gated.xml", gated_model);
+        write_test_file (dir, "declared.xml", declared_model);
+    }
+    apteryx_prune (SCH_YANG_LIBRARY_PATH);
+    return dir;
+}
+
+static void
+yang_library_tool_teardown (gchar *dir)
+{
+    apteryx_prune (SCH_YANG_LIBRARY_PATH);
+    remove_test_dir (dir);
+    g_free (dir);
+}
+
+void
+test_yang_library_tool_write (void)
+{
+    gchar *dir = yang_library_tool_setup ();
+    gchar *id = NULL;
+    gchar *value;
+
+    CU_ASSERT (dir != NULL);
+    if (!dir)
+        return;
+
+    /* "name" in every module that declares it; a module left empty is left out */
+    CU_ASSERT (run_yang_library_tool (dir, "one", &id) == 0);
+    value = apteryx_get (SCH_YANG_LIBRARY_CONTENT_ID);
+    CU_ASSERT (id && value && strcmp (id, value) == 0);
+    free (value);
+    CU_ASSERT (apteryx_has_value (TOOL_MODULE "feat/feature/one"));
+    CU_ASSERT (apteryx_has_value (TOOL_MODULE "declared/feature/one"));
+    CU_ASSERT (!apteryx_has_value (TOOL_MODULE "feat/feature/two"));
+    CU_ASSERT (!apteryx_has_value (TOOL_MODULE "declared/feature/five"));
+    CU_ASSERT (!apteryx_has_value (TOOL_MODULE "gated/name"));
+    value = apteryx_get ("/yang-library/datastore/ietf-datastores:running/schema");
+    CU_ASSERT (value && strcmp (value, "common") == 0);
+    free (value);
+    g_free (id);
+
+    yang_library_tool_teardown (dir);
+}
+
+void
+test_yang_library_tool_module_feature (void)
+{
+    gchar *dir = yang_library_tool_setup ();
+
+    CU_ASSERT (dir != NULL);
+    if (!dir)
+        return;
+
+    /* "module:name" only in that module */
+    CU_ASSERT (run_yang_library_tool (dir, "feat:one declared:six", NULL) == 0);
+    CU_ASSERT (apteryx_has_value (TOOL_MODULE "feat/feature/one"));
+    CU_ASSERT (!apteryx_has_value (TOOL_MODULE "declared/feature/one"));
+    CU_ASSERT (apteryx_has_value (TOOL_MODULE "declared/feature/six"));
+
+    yang_library_tool_teardown (dir);
+}
+
+void
+test_yang_library_tool_every_feature (void)
+{
+    gchar *dir = yang_library_tool_setup ();
+
+    CU_ASSERT (dir != NULL);
+    if (!dir)
+        return;
+
+    /* None named: every feature of every module */
+    CU_ASSERT (run_yang_library_tool (dir, "", NULL) == 0);
+    CU_ASSERT (apteryx_has_value (TOOL_MODULE "feat/feature/one"));
+    CU_ASSERT (apteryx_has_value (TOOL_MODULE "feat/feature/two"));
+    CU_ASSERT (apteryx_has_value (TOOL_MODULE "gated/feature/gated"));
+    CU_ASSERT (apteryx_has_value (TOOL_MODULE "declared/feature/five"));
+
+    yang_library_tool_teardown (dir);
+}
+
+void
+test_yang_library_tool_exclude (void)
+{
+    gchar *dir = yang_library_tool_setup ();
+
+    CU_ASSERT (dir != NULL);
+    if (!dir)
+        return;
+
+    CU_ASSERT (run_yang_library_tool (dir, "-x feat -x gated", NULL) == 0);
+    CU_ASSERT (!apteryx_has_value (TOOL_MODULE "feat/name"));
+    CU_ASSERT (!apteryx_has_value (TOOL_MODULE "gated/name"));
+    CU_ASSERT (apteryx_has_value (TOOL_MODULE "declared/name"));
+
+    yang_library_tool_teardown (dir);
+}
+
+void
+test_yang_library_tool_changes (void)
+{
+    gchar *dir = yang_library_tool_setup ();
+    gchar *first = NULL;
+    gchar *again = NULL;
+    gchar *other = NULL;
+    uint64_t ts;
+
+    CU_ASSERT (dir != NULL);
+    if (!dir)
+        return;
+
+    CU_ASSERT (run_yang_library_tool (dir, "one two gated", &first) == 0);
+    ts = apteryx_timestamp (SCH_YANG_LIBRARY_PATH);
+    CU_ASSERT (ts != 0);
+
+    /* The same: nothing is written */
+    CU_ASSERT (run_yang_library_tool (dir, "one two gated", &again) == 0);
+    CU_ASSERT (first && again && strcmp (first, again) == 0);
+    CU_ASSERT (apteryx_timestamp (SCH_YANG_LIBRARY_PATH) == ts);
+
+    /* Different: what changed, with what is gone removed */
+    CU_ASSERT (run_yang_library_tool (dir, "one", &other) == 0);
+    CU_ASSERT (first && other && strcmp (first, other) != 0);
+    CU_ASSERT (apteryx_timestamp (SCH_YANG_LIBRARY_PATH) != ts);
+    CU_ASSERT (apteryx_has_value (TOOL_MODULE "feat/feature/one"));
+    CU_ASSERT (!apteryx_has_value (TOOL_MODULE "feat/feature/two"));
+    CU_ASSERT (!apteryx_has_value (TOOL_MODULE "gated/name"));
+    CU_ASSERT (!apteryx_has_value (TOOL_MODULE "gated/feature/gated"));
+    g_free (first);
+    g_free (again);
+    g_free (other);
+
+    yang_library_tool_teardown (dir);
+}
+
+void
+test_yang_library_tool_print (void)
+{
+    gchar *dir = yang_library_tool_setup ();
+    gchar *out = NULL;
+
+    CU_ASSERT (dir != NULL);
+    if (!dir)
+        return;
+
+    /* -n prints the YANG library, and writes nothing */
+    CU_ASSERT (run_yang_library_tool (dir, "-n one", &out) == 0);
+    CU_ASSERT (out && strstr (out, "content-id") != NULL);
+    CU_ASSERT (out && strstr (out, "feat") != NULL);
+    CU_ASSERT (!apteryx_has_value (SCH_YANG_LIBRARY_CONTENT_ID));
+    g_free (out);
+
+    yang_library_tool_teardown (dir);
+}
+
+void
+test_yang_library_tool_errors (void)
+{
+    gchar *dir = yang_library_tool_setup ();
+    gchar *empty;
+
+    CU_ASSERT (dir != NULL);
+    if (!dir)
+        return;
+    empty = g_dir_make_tmp ("features-XXXXXX", NULL);
+
+    /* A bad option, or no models (as when the path is wrong): nothing is
+       written, rather than a YANG library with no models */
+    CU_ASSERT (run_yang_library_tool (dir, "-q", NULL) == 1);
+    CU_ASSERT (run_yang_library_tool ("/nonexistent", "one", NULL) == 1);
+    CU_ASSERT (empty && run_yang_library_tool (empty, "one", NULL) == 1);
+    CU_ASSERT (!apteryx_has_value (SCH_YANG_LIBRARY_CONTENT_ID));
+    if (empty)
+        remove_test_dir (empty);
+    g_free (empty);
+
+    yang_library_tool_teardown (dir);
+}
+
 void
 test_conditions_if_feature (void)
 {
@@ -1337,6 +1545,13 @@ CU_TestInfo tests_lua[] = {
     {"schema modules with features", test_schema_modules_with_features},
     {"schema yang library changes", test_schema_yang_library_changes},
     {"schema ref", test_schema_ref},
+    {"yang library tool write", test_yang_library_tool_write},
+    {"yang library tool module feature", test_yang_library_tool_module_feature},
+    {"yang library tool every feature", test_yang_library_tool_every_feature},
+    {"yang library tool exclude", test_yang_library_tool_exclude},
+    {"yang library tool changes", test_yang_library_tool_changes},
+    {"yang library tool print", test_yang_library_tool_print},
+    {"yang library tool errors", test_yang_library_tool_errors},
     {"conditions if-feature", test_conditions_if_feature},
     {"json readonly nodes", test_json_readonly_nodes},
     {"json list keys", test_json_list_keys},
