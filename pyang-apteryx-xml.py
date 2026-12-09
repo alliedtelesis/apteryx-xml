@@ -560,11 +560,17 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
         rev = module.search_one('revision')
         if rev is not None:
             root.set("version", rev.arg)
-        if ctx.opts.features:
-            # Ignore the features list if it is empty
-            if len(ctx.opts.features[0]) > 0:
-                features_string = ','.join(ctx.opts.features)
-                root.set("features", features_string)
+        # Every feature the module declares (with its submodules'): which are
+        # enabled is decided when the models are loaded (as a YANG library lists)
+        declared = sorted(getattr(module, 'i_features', {}).keys())
+        if not declared:
+            declared = sorted(f.arg for f in module.search('feature'))
+        if declared:
+            root.set("features", ','.join(declared))
+        if ctx.opts.features and len(ctx.opts.features[0]) > 0:
+            sys.stderr.write("%s: --features is deprecated: it leaves out the nodes"
+                             " of the features not listed, so they cannot be enabled"
+                             " when the models are loaded\n" % module.arg)
         if ctx.opts.deviations:
             lst = []
             for x in ctx.opts.deviations:
