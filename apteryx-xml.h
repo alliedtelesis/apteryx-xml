@@ -54,6 +54,7 @@ typedef void sch_ns;
 sch_instance *sch_load (const char *path);
 sch_instance *sch_load_with_model_list_filename (const char *path,
                                                  const char *model_list_filename);
+sch_instance *sch_ref (sch_instance *instance);
 void sch_free (sch_instance * instance);
 sch_node *sch_lookup (sch_instance * instance, const char *path);
 sch_node *sch_lookup_with_ns (sch_instance * instance, sch_ns *ns, const char *path);

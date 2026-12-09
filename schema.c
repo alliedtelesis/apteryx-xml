@@ -62,6 +62,7 @@ typedef struct _sch_instance
     GHashTable *map_hash_table;
     GHashTable *model_hash_table;
     GList *regexes;
+    gint refcount;
 } sch_instance;
 
 typedef enum
@@ -803,6 +804,7 @@ _sch_load (const char *path, const char *model_list_filename)
 
     /* New instance */
     instance = g_malloc0 (sizeof (sch_instance));
+    instance->refcount = 1;
 
     /* Create a new doc and root node for the merged MODULE */
     instance->doc = xmlNewDoc ((xmlChar *) "1.0");
@@ -872,6 +874,18 @@ sch_load (const char *path)
 }
 
 /**
+ * Take a reference to a schema, so that a thread can go on using it after
+ * another replaces it; sch_free drops one
+ */
+sch_instance *
+sch_ref (sch_instance *instance)
+{
+    if (instance)
+        g_atomic_int_inc (&instance->refcount);
+    return instance;
+}
+
+/**
  * Only load XML models that are specified in the model list file. If the model list
  * filename is NULL, all models are loaded.
  */
@@ -937,7 +951,7 @@ free_regex (regex_t *regex_obj)
 void
 sch_free (sch_instance * instance)
 {
-    if (instance)
+    if (instance && g_atomic_int_dec_and_test (&instance->refcount))
     {
         if (instance->models_list)
             sch_free_loaded_models (instance->models_list);
