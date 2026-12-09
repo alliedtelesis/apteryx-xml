@@ -190,6 +190,14 @@ no table every model is loaded with every feature, as `sch_load` loads them.
 
 The table is what a YANG library (ietf-yang-library, RFC 8525) lists: the
 modules a server implements and the features of each that it supports.
+`sch_yang_library_modules` reads it from a `/yang-library` tree, and
+`sch_yang_library_create` makes the `/yang-library` tree of loaded models, with
+a `content-id` that is the same for the same modules and features.
+`sch_modules_with_features` makes the table from a list of features (a name in
+every model that declares it, `model:name` only in that model), and
+`sch_yang_library_changes` works out what to write to change one `/yang-library`
+tree into another. So whatever decides what a device offers writes
+`/yang-library`, and every server loads what it lists.
 
 A model's `features` are those it declares (the pyang plugin writes them all);
 once loaded, they are those of them that are enabled, as the servers advertise
