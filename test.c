@@ -520,6 +520,21 @@ test_pattern_alternatives (void)
 }
 
 void
+test_schema_ref (void)
+{
+    sch_instance *schema = sch_load (TEST_SCHEMA_PATH);
+
+    CU_ASSERT (schema != NULL);
+    if (!schema)
+        return;
+    /* A reference keeps the schema after the first sch_free */
+    CU_ASSERT (sch_ref (schema) == schema);
+    sch_free (schema);
+    CU_ASSERT (sch_lookup (schema, "/test/settings") != NULL);
+    sch_free (schema);
+}
+
+void
 test_conditions_empty_data (void)
 {
     sch_instance *schema = sch_load (TEST_SCHEMA_PATH);
@@ -889,6 +904,7 @@ CU_TestInfo tests_lua[] = {
     {"lua api get performance", test_lua_api_perf_get},
     {"lua api set performance", test_lua_api_perf_set},
     {"schema names", test_schema_names},
+    {"schema ref", test_schema_ref},
     {"json readonly nodes", test_json_readonly_nodes},
     {"json list keys", test_json_list_keys},
     {"pattern with alternatives", test_pattern_alternatives},
