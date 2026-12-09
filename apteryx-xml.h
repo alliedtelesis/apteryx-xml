@@ -55,6 +55,14 @@ sch_instance *sch_load (const char *path);
 sch_instance *sch_load_with_model_list_filename (const char *path,
                                                  const char *model_list_filename);
 sch_instance *sch_load_modules (const char *path, GHashTable *modules);
+
+/* The YANG library (ietf-yang-library) of loaded modules */
+#define SCH_YANG_LIBRARY_PATH "/yang-library"
+#define SCH_YANG_LIBRARY_CONTENT_ID SCH_YANG_LIBRARY_PATH "/content-id"
+GNode *sch_yang_library_create (sch_instance *instance);
+GHashTable *sch_yang_library_modules (GNode *library);
+GHashTable *sch_modules_with_features (sch_instance *instance, const char *const *features);
+GNode *sch_yang_library_changes (GNode *current, GNode *library);
 bool sch_has_features (sch_instance *instance);
 bool sch_feature_enabled (sch_instance *instance, sch_node *node, const char *feature);
 sch_instance *sch_ref (sch_instance *instance);

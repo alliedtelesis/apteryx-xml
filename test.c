@@ -734,6 +734,192 @@ test_schema_load_modules (void)
     g_free (dir);
 }
 
+static GNode *
+tree_child (GNode *node, const char *path)
+{
+    gchar **names = g_strsplit (path, "/", -1);
+
+    for (int i = 0; node && names[i]; i++)
+    {
+        GNode *c;
+        for (c = node->children; c && g_strcmp0 (APTERYX_NAME (c), names[i]) != 0; c = c->next)
+            ;
+        node = c;
+    }
+    g_strfreev (names);
+    return node;
+}
+
+static const char *
+tree_value (GNode *node, const char *path)
+{
+    node = tree_child (node, path);
+    return node && APTERYX_HAS_VALUE (node) ? APTERYX_VALUE (node) : NULL;
+}
+
+void
+test_schema_yang_library (void)
+{
+    gchar *dir = g_dir_make_tmp ("features-XXXXXX", NULL);
+    sch_instance *schema;
+    sch_instance *again;
+    GHashTable *modules;
+    GNode *library;
+    GNode *other;
+
+    CU_ASSERT (dir != NULL);
+    if (!dir)
+        return;
+    write_test_file (dir, "feat.xml", feat_model);
+    write_test_file (dir, "gated.xml", gated_model);
+    write_test_file (dir, "declared.xml", declared_model);
+
+    /* The modules loaded, with their enabled features */
+    schema = load_modules (dir, "feat=one,two declared=five");
+    library = sch_yang_library_create (schema);
+    CU_ASSERT_STRING_EQUAL (APTERYX_NAME (library), SCH_YANG_LIBRARY_PATH);
+    CU_ASSERT_STRING_EQUAL (tree_value (library, "module-set/common/module/feat/name"), "feat");
+    CU_ASSERT_STRING_EQUAL (tree_value (library, "module-set/common/module/feat/revision"),
+                            "2026-12-09");
+    CU_ASSERT_STRING_EQUAL (tree_value (library, "module-set/common/module/feat/namespace"),
+                            "http://test.com/ns/yang/feat");
+    CU_ASSERT_STRING_EQUAL (tree_value (library, "module-set/common/module/feat/feature/one"), "one");
+    CU_ASSERT_STRING_EQUAL (tree_value (library, "module-set/common/module/feat/feature/two"), "two");
+    CU_ASSERT (tree_child (library, "module-set/common/module/feat/feature/three") == NULL);
+    CU_ASSERT_STRING_EQUAL (tree_value (library, "module-set/common/module/declared/feature/five"),
+                            "five");
+    CU_ASSERT (tree_child (library, "module-set/common/module/gated") == NULL);
+    CU_ASSERT_STRING_EQUAL (tree_value (library, "datastore/ietf-datastores:running/schema"), "common");
+    CU_ASSERT_STRING_EQUAL (tree_value (library, "schema/common/module-set/common"), "common");
+    CU_ASSERT (tree_value (library, "content-id") != NULL);
+
+    /* What it lists loads the same modules, with the same content-id */
+    modules = sch_yang_library_modules (library);
+    CU_ASSERT (modules != NULL);
+    CU_ASSERT (g_hash_table_size (modules) == 2);
+    CU_ASSERT (g_hash_table_contains (g_hash_table_lookup (modules, "feat"), "two"));
+    again = sch_load_modules (dir, modules);
+    other = sch_yang_library_create (again);
+    CU_ASSERT_STRING_EQUAL (tree_value (other, "content-id"), tree_value (library, "content-id"));
+    apteryx_free_tree (other);
+    sch_free (again);
+    g_hash_table_destroy (modules);
+    sch_free (schema);
+
+    /* Other features, another content-id */
+    schema = load_modules (dir, "feat=one declared=five");
+    other = sch_yang_library_create (schema);
+    CU_ASSERT_STRING_NOT_EQUAL (tree_value (other, "content-id"), tree_value (library, "content-id"));
+    apteryx_free_tree (other);
+    sch_free (schema);
+
+    /* No modules listed */
+    other = APTERYX_NODE (NULL, g_strdup (SCH_YANG_LIBRARY_PATH));
+    CU_ASSERT (sch_yang_library_modules (other) == NULL);
+    apteryx_free_tree (other);
+
+    apteryx_free_tree (library);
+    remove_test_dir (dir);
+    g_free (dir);
+}
+
+void
+test_schema_modules_with_features (void)
+{
+    gchar *dir = g_dir_make_tmp ("features-XXXXXX", NULL);
+    const char *features[] = { "one", "declared:six", "feat:built-in", "gated:one", NULL };
+    sch_instance *all;
+    sch_instance *schema;
+    GHashTable *modules;
+
+    CU_ASSERT (dir != NULL);
+    if (!dir)
+        return;
+    write_test_file (dir, "feat.xml", feat_model);
+    write_test_file (dir, "gated.xml", gated_model);
+    write_test_file (dir, "declared.xml", declared_model);
+    all = sch_load (dir);
+
+    /* "name" in every module that declares it, "module:name" only in that one */
+    modules = sch_modules_with_features (all, features);
+    CU_ASSERT (g_hash_table_size (modules) == 3);
+    CU_ASSERT (g_hash_table_contains (g_hash_table_lookup (modules, "feat"), "one"));
+    CU_ASSERT (g_hash_table_contains (g_hash_table_lookup (modules, "feat"), "built-in"));
+    CU_ASSERT (!g_hash_table_contains (g_hash_table_lookup (modules, "feat"), "two"));
+    CU_ASSERT (g_hash_table_contains (g_hash_table_lookup (modules, "declared"), "one"));
+    CU_ASSERT (g_hash_table_contains (g_hash_table_lookup (modules, "declared"), "six"));
+    CU_ASSERT (!g_hash_table_contains (g_hash_table_lookup (modules, "declared"), "five"));
+    /* gated does not declare "one" */
+    CU_ASSERT (g_hash_table_size (g_hash_table_lookup (modules, "gated")) == 0);
+    schema = sch_load_modules (dir, modules);
+    CU_ASSERT (sch_lookup (schema, "/feat/one") != NULL);
+    CU_ASSERT (sch_lookup (schema, "/feat/two") == NULL);
+    CU_ASSERT (sch_lookup (schema, "/gated") == NULL);
+    sch_free (schema);
+    g_hash_table_destroy (modules);
+
+    /* No list: every feature each declares */
+    modules = sch_modules_with_features (all, NULL);
+    CU_ASSERT (g_hash_table_contains (g_hash_table_lookup (modules, "gated"), "gated"));
+    CU_ASSERT (g_hash_table_contains (g_hash_table_lookup (modules, "declared"), "five"));
+    g_hash_table_destroy (modules);
+
+    sch_free (all);
+    remove_test_dir (dir);
+    g_free (dir);
+}
+
+void
+test_schema_yang_library_changes (void)
+{
+    gchar *dir = g_dir_make_tmp ("features-XXXXXX", NULL);
+    sch_instance *schema;
+    GNode *before;
+    GNode *after;
+    GNode *changes;
+
+    CU_ASSERT (dir != NULL);
+    if (!dir)
+        return;
+    write_test_file (dir, "feat.xml", feat_model);
+    write_test_file (dir, "gated.xml", gated_model);
+    write_test_file (dir, "declared.xml", declared_model);
+    schema = load_modules (dir, "feat=one,two gated=gated declared=five");
+    before = sch_yang_library_create (schema);
+    sch_free (schema);
+    schema = load_modules (dir, "feat=one,three declared=five");
+    after = sch_yang_library_create (schema);
+    sch_free (schema);
+
+    /* None, all of it */
+    changes = sch_yang_library_changes (NULL, after);
+    CU_ASSERT_STRING_EQUAL (tree_value (changes, "module-set/common/module/feat/feature/three"), "three");
+    CU_ASSERT_STRING_EQUAL (tree_value (changes, "datastore/ietf-datastores:running/schema"), "common");
+    CU_ASSERT_STRING_EQUAL (tree_value (changes, "content-id"), tree_value (after, "content-id"));
+    apteryx_free_tree (changes);
+
+    /* The same, nothing */
+    CU_ASSERT (sch_yang_library_changes (after, after) == NULL);
+
+    /* What is new or different, and empty values for what is gone */
+    changes = sch_yang_library_changes (before, after);
+    CU_ASSERT_STRING_EQUAL (tree_value (changes, "module-set/common/module/feat/feature/three"), "three");
+    CU_ASSERT_STRING_EQUAL (tree_value (changes, "module-set/common/module/feat/feature/two"), "");
+    CU_ASSERT (tree_child (changes, "module-set/common/module/feat/feature/one") == NULL);
+    CU_ASSERT (tree_child (changes, "module-set/common/module/feat/name") == NULL);
+    CU_ASSERT_STRING_EQUAL (tree_value (changes, "module-set/common/module/gated/name"), "");
+    CU_ASSERT_STRING_EQUAL (tree_value (changes, "module-set/common/module/gated/feature/gated"), "");
+    CU_ASSERT (tree_child (changes, "module-set/common/module/declared") == NULL);
+    CU_ASSERT (tree_child (changes, "datastore") == NULL);
+    CU_ASSERT_STRING_EQUAL (tree_value (changes, "content-id"), tree_value (after, "content-id"));
+    apteryx_free_tree (changes);
+
+    apteryx_free_tree (before);
+    apteryx_free_tree (after);
+    remove_test_dir (dir);
+    g_free (dir);
+}
+
 void
 test_schema_ref (void)
 {
@@ -1147,6 +1333,9 @@ CU_TestInfo tests_lua[] = {
     {"lua api set performance", test_lua_api_perf_set},
     {"schema names", test_schema_names},
     {"schema load modules", test_schema_load_modules},
+    {"schema yang library", test_schema_yang_library},
+    {"schema modules with features", test_schema_modules_with_features},
+    {"schema yang library changes", test_schema_yang_library_changes},
     {"schema ref", test_schema_ref},
     {"conditions if-feature", test_conditions_if_feature},
     {"json readonly nodes", test_json_readonly_nodes},
