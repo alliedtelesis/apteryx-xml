@@ -18,6 +18,9 @@ LIBDIR?=lib
 CC:=$(CROSS_COMPILE)gcc
 LD:=$(CROSS_COMPILE)ld
 PKG_CONFIG ?= pkg-config
+PYANG ?= pyang
+# Where pyang finds the apteryx-xml plugin: empty when pyang has it installed
+PYANG_PLUGINDIR ?= .
 APTERYX_PATH ?= "../apteryx"
 
 ABI_VERSION=1.4
@@ -45,7 +48,7 @@ endif
 EXTRA_CFLAGS += -DHAVE_LIBXML2 $(shell $(PKG_CONFIG) --cflags libxml-2.0 jansson)
 EXTRA_LDFLAGS += $(shell $(PKG_CONFIG) --libs libxml-2.0 jansson)
 
-all: libapteryx-xml.so libapteryx-schema.so apteryx/xml.so
+all: libapteryx-xml.so libapteryx-schema.so apteryx/xml.so yang/ietf-yang-library.xml
 
 libapteryx-schema.so.$(ABI_VERSION): schema.o  sch_xpath.o sch_conditions.o
 	@echo "Creating library "$@""
@@ -58,6 +61,11 @@ libapteryx-xml.so.$(ABI_VERSION): libapteryx-schema.so
 libapteryx-xml.so.$(ABI_VERSION): lua.o
 	@echo "Creating library "$@""
 	$(Q)$(CC) -shared $(LDFLAGS) -o $@ $< $(EXTRA_LDFLAGS) -L. -lapteryx-schema -Wl,-soname,$@
+
+# The YANG library model (ietf-yang-library), that the servers serve
+yang/ietf-yang-library.xml: yang/ietf-yang-library.yang pyang-apteryx-xml.py
+	@echo "Creating $@"
+	$(Q)$(PYANG) $(if $(PYANG_PLUGINDIR),--plugindir $(PYANG_PLUGINDIR)) -p yang -f apteryx-xml $< > $@.tmp && mv $@.tmp $@
 
 apteryx/xml.so: libapteryx-xml.so
 	$(Q)mkdir -p apteryx
@@ -95,6 +103,7 @@ test: unittest
 install: all
 	$(Q)install -d $(DESTDIR)/etc/apteryx/schema
 	$(Q)install -D -m 0644 apteryx.xsd $(DESTDIR)/etc/apteryx/schema/
+	$(Q)install -D -m 0644 yang/ietf-yang-library.xml $(DESTDIR)/etc/apteryx/schema/
 	$(Q)install -d $(DESTDIR)/$(PREFIX)/$(LIBDIR)
 	$(Q)install -D libapteryx-xml.so.$(ABI_VERSION) $(DESTDIR)/$(PREFIX)/$(LIBDIR)/
 	$(Q)install -D libapteryx-schema.so.$(ABI_VERSION) $(DESTDIR)/$(PREFIX)/$(LIBDIR)/
@@ -107,6 +116,6 @@ install: all
 
 clean:
 	@echo "Cleaning..."
-	@rm -fr libapteryx-schema.so* libapteryx-xml.so* apteryx/xml.so unittest *.o
+	@rm -fr libapteryx-schema.so* libapteryx-xml.so* apteryx/xml.so yang/ietf-yang-library.xml unittest *.o
 
 .PHONY: all clean
