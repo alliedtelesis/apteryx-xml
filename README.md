@@ -13,6 +13,10 @@ make test
 make install
 ```
 
+The model of the YANG library (`ietf-yang-library`, in `yang/` with the models
+it imports) is built with the pyang plugin and installed with the others in
+`/etc/apteryx/schema`, so that every server can serve `/yang-library`.
+
 ## Schema definition
 ```xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
