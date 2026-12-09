@@ -532,26 +532,9 @@ static void
 sch_process_if_feature (sch_instance *instance, GNode *root, char *path,
                         char *feature, cond_result *presult, int *flags)
 {
-    sch_node *s_node;
-    xmlChar *features = NULL;
+    sch_node *s_node = sch_lookup (instance, path);
 
-    presult->result = false;
-    s_node = sch_lookup (instance, path);
-    if (!s_node)
-        return;
-
-    while (s_node && !features)
-    {
-        features = xmlGetProp ((xmlNode *) s_node, BAD_CAST "features");
-        s_node = sch_node_parent (s_node);
-    }
-
-    if (features && features[0] != '\0')
-    {
-        if (strstr ((char *) features, feature))
-            presult->result = true;
-    }
-    xmlFree (features);
+    presult->result = s_node && sch_feature_enabled (instance, s_node, feature);
 }
 
 static void

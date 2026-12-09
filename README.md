@@ -176,6 +176,30 @@ pyang --plugindir . -f cpaths <module>.yang
 xsltproc --stringparam prefix <module> xml2yin.xsl <module>.xml | pyang -f yang
 ```
 
+## YANG features
+The models are loaded with the YANG features that are enabled, and the nodes of
+the others left out: a node whose `if-feature` is false cannot be read, written
+or seen in the schema, and a model left with no nodes of its own is left out
+altogether. One build of the models can so serve devices that offer different
+features: the device decides what it offers when it loads them, and nothing is
+decided when they are built.
+
+`sch_load_modules` loads only the modules named in a table, each with only the
+features of it the table enables (model name to a set of feature names). With
+no table every model is loaded with every feature, as `sch_load` loads them.
+
+The table is what a YANG library (ietf-yang-library, RFC 8525) lists: the
+modules a server implements and the features of each that it supports.
+
+A model's `features` are those it declares (the pyang plugin writes them all);
+once loaded, they are those of them that are enabled, as the servers advertise
+them. pyang's `--features` is deprecated: it leaves out the nodes of the
+features it does not list, so a device cannot enable them.
+
+`sch_ref` takes a reference to loaded models and `sch_free` drops one, so a
+server can load the models again when the YANG library changes while requests in
+progress go on with those they started with.
+
 ## MAP files
 The concept behind *.map files is that they allow the user to specify where data for a particular model
 is stored in the apteryx database. The files are simple text files with two columns separated be a space.

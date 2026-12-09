@@ -62,6 +62,8 @@ typedef struct _sch_instance
     GHashTable *map_hash_table;
     GHashTable *model_hash_table;
     GList *regexes;
+    GHashTable *features;       /* Enabled "model:feature"s, or NULL for every one */
+    GHashTable *prefixes;       /* Model of each module prefix, of every model file */
     gint refcount;
 } sch_instance;
 
@@ -447,6 +449,314 @@ cleanup_nodes (xmlNode * node)
     }
 }
 
+/* The models and features to load, from a table of the modules to load
+ * (model name) and the names of their features to enable (a set) */
+static void
+sch_set_modules (sch_instance *instance, GHashTable *modules)
+{
+    GHashTableIter iter;
+    gpointer model;
+    gpointer features;
+
+    instance->model_hash_table = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+    instance->features = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+    g_hash_table_iter_init (&iter, modules);
+    while (g_hash_table_iter_next (&iter, &model, &features))
+    {
+        g_hash_table_insert (instance->model_hash_table, g_strdup (model), g_strdup (model));
+        if (features)
+        {
+            GHashTableIter fiter;
+            gpointer name;
+
+            g_hash_table_iter_init (&fiter, features);
+            while (g_hash_table_iter_next (&fiter, &name, NULL))
+                g_hash_table_add (instance->features,
+                                  g_strdup_printf ("%s:%s", (char *) model, (char *) name));
+        }
+    }
+}
+
+/* The module that declares a feature named in an if-feature: the module the
+ * node is in, unless the name has the prefix of another loaded module */
+static const char *
+feature_module (sch_instance *instance, const char *prefix, const char *module,
+                const char *module_prefix)
+{
+    if (!prefix || g_strcmp0 (prefix, module_prefix) == 0)
+        return module;
+    if (instance->prefixes && g_hash_table_contains (instance->prefixes, prefix))
+        return g_hash_table_lookup (instance->prefixes, prefix);
+    for (GList *iter = instance->models_list; iter; iter = iter->next)
+    {
+        sch_loaded_model *loaded = iter->data;
+        if (g_strcmp0 (loaded->ns_prefix, prefix) == 0)
+            return loaded->model;
+    }
+    return NULL;
+}
+
+/* Whether a feature (a name, of a module if known) is enabled: when the
+ * models were not loaded from a list of modules every feature is */
+static bool
+feature_enabled (sch_instance *instance, const char *module, const char *name)
+{
+    gchar *full;
+    bool enabled;
+
+    if (!instance->features)
+        return true;
+    if (!module)
+        return false;
+    full = g_strdup_printf ("%s:%s", module, name);
+    enabled = g_hash_table_contains (instance->features, full);
+    g_free (full);
+    return enabled;
+}
+
+typedef struct
+{
+    sch_instance *instance;
+    const char *module;         /* The module being loaded */
+    const char *module_prefix;  /* Its prefix */
+    GHashTable *used;           /* Enabled features its if-features name */
+    gchar **tokens;             /* The if-feature expression being evaluated */
+    int next;
+} feature_expr;
+
+static bool feature_expr_or (feature_expr *e);
+
+/* identifier-ref, "not" factor or "(" expr ")" */
+static bool
+feature_expr_factor (feature_expr *e)
+{
+    const char *token = e->tokens[e->next];
+    const char *colon;
+    const char *name;
+    const char *module;
+    gchar *prefix = NULL;
+    bool enabled;
+
+    if (!token)
+        return false;
+    e->next++;
+    if (g_strcmp0 (token, "not") == 0)
+        return !feature_expr_factor (e);
+    if (g_strcmp0 (token, "(") == 0)
+    {
+        enabled = feature_expr_or (e);
+        if (g_strcmp0 (e->tokens[e->next], ")") == 0)
+            e->next++;
+        return enabled;
+    }
+    colon = strchr (token, ':');
+    name = colon ? colon + 1 : token;
+    if (colon)
+        prefix = g_strndup (token, colon - token);
+    module = feature_module (e->instance, prefix, e->module, e->module_prefix);
+    enabled = feature_enabled (e->instance, module, name);
+    /* The module's own features, to list for it */
+    if (enabled && module == e->module)
+        g_hash_table_add (e->used, g_strdup (name));
+    g_free (prefix);
+    return enabled;
+}
+
+static bool
+feature_expr_and (feature_expr *e)
+{
+    bool enabled = feature_expr_factor (e);
+    while (g_strcmp0 (e->tokens[e->next], "and") == 0)
+    {
+        e->next++;
+        /* Evaluate both sides, to note every enabled feature named */
+        enabled = feature_expr_factor (e) && enabled;
+    }
+    return enabled;
+}
+
+static bool
+feature_expr_or (feature_expr *e)
+{
+    bool enabled = feature_expr_and (e);
+    while (g_strcmp0 (e->tokens[e->next], "or") == 0)
+    {
+        e->next++;
+        enabled = feature_expr_and (e) || enabled;
+    }
+    return enabled;
+}
+
+/* Whether a YANG 1.1 if-feature expression is true with the enabled features */
+static bool
+feature_expr_true (feature_expr *e, const char *expr)
+{
+    GString *spaced = g_string_new (NULL);
+    bool enabled;
+
+    /* Make parentheses separate tokens */
+    for (const char *c = expr; *c; c++)
+    {
+        if (*c == '(' || *c == ')')
+            g_string_append_printf (spaced, " %c ", *c);
+        else
+            g_string_append_c (spaced, *c);
+    }
+    e->tokens = g_strsplit_set (g_strstrip (spaced->str), " \t\r\n", -1);
+    /* Drop the empty strings between separators */
+    int j = 0;
+    for (int i = 0; e->tokens[i]; i++)
+    {
+        if (e->tokens[i][0] == '\0')
+            g_free (e->tokens[i]);
+        else
+            e->tokens[j++] = e->tokens[i];
+    }
+    e->tokens[j] = NULL;
+    e->next = 0;
+    enabled = feature_expr_or (e);
+    g_strfreev (e->tokens);
+    e->tokens = NULL;
+    g_string_free (spaced, true);
+    return enabled;
+}
+
+/* Remove the nodes whose if-feature is false; count the nodes left that are
+ * in the module's own namespace */
+static int
+prune_disabled_features (feature_expr *e, xmlNode *node, xmlNs *own)
+{
+    int own_nodes = 0;
+    xmlNode *n = node;
+
+    while (n)
+    {
+        xmlNode *next = n->next;
+        if (n->type == XML_ELEMENT_NODE)
+        {
+            xmlChar *expr = xmlGetProp (n, (const xmlChar *) "if-feature");
+            bool keep = !expr || feature_expr_true (e, (const char *) expr);
+
+            if (expr)
+                xmlFree (expr);
+            if (keep)
+            {
+                if (n->name[0] == 'N' && n->ns && own && n->ns->href && own->href &&
+                    g_strcmp0 ((char *) n->ns->href, (char *) own->href) == 0)
+                    own_nodes++;
+                own_nodes += prune_disabled_features (e, n->children, own);
+            }
+            else
+            {
+                xmlUnlinkNode (n);
+                xmlFreeNode (n);
+            }
+        }
+        n = next;
+    }
+    return own_nodes;
+}
+
+/* The number of nodes in the module's own namespace */
+static int
+count_own_nodes (xmlNode *node, xmlNs *own)
+{
+    int count = 0;
+    for (xmlNode *n = node; n; n = n->next)
+    {
+        if (n->type != XML_ELEMENT_NODE)
+            continue;
+        if (n->name[0] == 'N' && n->ns && own && n->ns->href && own->href &&
+            g_strcmp0 ((char *) n->ns->href, (char *) own->href) == 0)
+            count++;
+        count += count_own_nodes (n->children, own);
+    }
+    return count;
+}
+
+static gint
+compare_strings (gconstpointer a, gconstpointer b)
+{
+    return g_strcmp0 (*(const char **) a, *(const char **) b);
+}
+
+/* Note the features in a list ("a,b,c", those a module declares) that are enabled */
+static void
+note_enabled_features (feature_expr *e, const char *list)
+{
+    gchar **names = g_strsplit (list ?: "", ",", -1);
+
+    for (int i = 0; names[i]; i++)
+    {
+        char *name = g_strstrip (names[i]);
+        gchar *expr;
+
+        /* Lists made by pyang's --features can have the module's name */
+        if (strchr (name, ':'))
+            name = strchr (name, ':') + 1;
+        if (name[0] == '\0')
+            continue;
+        expr = g_strdup_printf ("%s:%s", e->module_prefix ?: "", name);
+        feature_expr_true (e, e->module_prefix ? expr : name);
+        g_free (expr);
+    }
+    g_strfreev (names);
+}
+
+/* Apply the enabled features to a module: remove its nodes whose if-feature
+ * is false and set its "features" (those it declares) to the enabled ones it
+ * declares, and any its if-features name. Returns false if that leaves the
+ * module with no nodes of its own. */
+static bool
+apply_features (sch_instance *instance, xmlNode *module)
+{
+    feature_expr e = { .instance = instance };
+    xmlChar *mod = xmlGetProp (module, (xmlChar *) "model");
+    xmlChar *pre = xmlGetProp (module, (xmlChar *) "prefix");
+    xmlNs *own = xmlSearchNs (module->doc, module, NULL);
+    GPtrArray *names;
+    GHashTableIter iter;
+    gpointer key;
+    gchar *list;
+    int before, after;
+
+    e.module = (const char *) mod;
+    e.module_prefix = pre ? (const char *) pre : (own && own->prefix ? (const char *) own->prefix : NULL);
+    e.used = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+
+    /* Count first, to tell a module emptied by its features from one that
+       never had nodes of its own */
+    before = count_own_nodes (module->children, own);
+    after = prune_disabled_features (&e, module->children, own);
+    {
+        xmlChar *declared = xmlGetProp (module, (xmlChar *) "features");
+
+        note_enabled_features (&e, (const char *) declared);
+        if (declared)
+            xmlFree (declared);
+    }
+
+    names = g_ptr_array_new ();
+    g_hash_table_iter_init (&iter, e.used);
+    while (g_hash_table_iter_next (&iter, &key, NULL))
+        g_ptr_array_add (names, key);
+    g_ptr_array_sort (names, compare_strings);
+    g_ptr_array_add (names, NULL);
+    list = g_strjoinv (",", (gchar **) names->pdata);
+    if (list[0])
+        xmlSetProp (module, (const xmlChar *) "features", (const xmlChar *) list);
+    else
+        xmlUnsetProp (module, (const xmlChar *) "features");
+    g_free (list);
+    g_ptr_array_free (names, true);
+    g_hash_table_destroy (e.used);
+    if (mod)
+        xmlFree (mod);
+    if (pre)
+        xmlFree (pre);
+    return before == 0 || after > 0;
+}
+
 /* Add module organisation and revision to the first child(ren) that matches the namespace */
 static void
 add_module_info_to_children (xmlNode *node, xmlNsPtr ns, xmlChar *mod, xmlChar *org,
@@ -510,7 +820,10 @@ save_module_info (sch_instance *instance, xmlNode *module)
     xmlChar *feat = xmlGetProp (module, (xmlChar *) "features");
     xmlChar *devi = xmlGetProp (module, (xmlChar *) "deviations");
 
-    if (instance->model_hash_table)
+    /* Only the models listed; with a table of modules (and features), also
+       what is in no model (as a YANG library cannot list it) */
+    if (instance->model_hash_table &&
+        !(instance->features && (!mod || mod[0] == '\0')))
     {
         if (!mod || strlen ((char *) mod ) == 0 ||
             !g_hash_table_lookup (instance->model_hash_table, (const char *) mod))
@@ -794,7 +1107,7 @@ operations_to_root (sch_instance *instance, xmlNode *module)
 
 /* Parse all XML files in the search path and merge trees */
 static sch_instance *
-_sch_load (const char *path, const char *model_list_filename)
+_sch_load (const char *path, const char *model_list_filename, GHashTable *modules)
 {
     sch_instance *instance;
     xmlNode *module;
@@ -816,10 +1129,34 @@ _sch_load (const char *path, const char *model_list_filename)
         (const xmlChar *) "https://github.com/alliedtelesis/apteryx-xml https://github.com/alliedtelesis/apteryx-xml/releases/download/v1.2/apteryx.xsd");
     xmlDocSetRootElement (instance->doc, module);
 
-    if (model_list_filename)
+    if (modules)
+        sch_set_modules (instance, modules);
+    else if (model_list_filename)
         sch_load_model_list (instance, path, model_list_filename);
 
     load_schema_files (&files, path);
+
+    /* The model of each prefix, so that an if-feature can name a feature of a
+       module in a file loaded after it */
+    instance->prefixes = g_hash_table_new_full (g_str_hash, g_str_equal, xmlFree, xmlFree);
+    for (iter = files; iter; iter = g_list_next (iter))
+    {
+        sch_load_item *item = iter->data;
+        xmlNode *root = item->doc_new ? xmlDocGetRootElement (item->doc_new) : NULL;
+        xmlChar *pre = root ? xmlGetProp (root, (xmlChar *) "prefix") : NULL;
+        xmlChar *mod = root ? xmlGetProp (root, (xmlChar *) "model") : NULL;
+
+        if (pre && mod && !g_hash_table_contains (instance->prefixes, pre))
+        {
+            g_hash_table_insert (instance->prefixes, pre, mod);
+            continue;
+        }
+        if (pre)
+            xmlFree (pre);
+        if (mod)
+            xmlFree (mod);
+    }
+
     for (iter = files; iter; iter = g_list_next (iter))
     {
         sch_load_item *item;
@@ -841,6 +1178,15 @@ _sch_load (const char *path, const char *model_list_filename)
         if (!module_new || (module_new->children && (module_new->children->name[0] != 'N' && module_new->children->name[0] != 'S')))
         {
             syslog (LOG_ERR, "XML: ignoring empty schema \"%s\"", filename);
+            continue;
+        }
+        /* Leave out what the enabled features do not include, and the model if
+           that is all of it */
+        if (!apply_features (instance, module_new))
+        {
+            syslog (LOG_INFO, "XML: no enabled features in \"%s\"", filename);
+            xmlFreeDoc (item->doc_new);
+            item->doc_new = NULL;
             continue;
         }
         operations_to_root (instance, module_new);
@@ -870,7 +1216,61 @@ _sch_load (const char *path, const char *model_list_filename)
 sch_instance *
 sch_load (const char *path)
 {
-    return _sch_load (path, NULL);
+    return _sch_load (path, NULL, NULL);
+}
+
+/**
+ * Load only the modules named in a table, each with only the YANG features
+ * of it the table enables: model name -> a set (GHashTable) of the names of
+ * its features, or NULL for none, as a YANG library lists them (see
+ * sch_yang_library_modules). A node whose if-feature is false is left out,
+ * and so is a model that has nothing left. With no table (modules NULL)
+ * every model is loaded with every feature, as sch_load does.
+ */
+sch_instance *
+sch_load_modules (const char *path, GHashTable *modules)
+{
+    return _sch_load (path, NULL, modules);
+}
+
+/**
+ * Whether a feature an if-feature on a node names ("name" or "prefix:name")
+ * is enabled
+ */
+bool
+sch_feature_enabled (sch_instance *instance, sch_node *node, const char *feature)
+{
+    const char *colon = strchr (feature, ':');
+    const char *name = colon ? colon + 1 : feature;
+    gchar *prefix = colon ? g_strndup (feature, colon - feature) : NULL;
+    xmlChar *model = NULL;
+    const char *module_prefix = NULL;
+    bool enabled;
+
+    /* The module the node is in */
+    for (xmlNode *n = (xmlNode *) node; n && n->type == XML_ELEMENT_NODE && !model; n = n->parent)
+        model = xmlGetProp (n, (const xmlChar *) "model");
+    for (GList *iter = instance->models_list; model && iter; iter = iter->next)
+    {
+        sch_loaded_model *loaded = iter->data;
+        if (g_strcmp0 (loaded->model, (char *) model) == 0)
+            module_prefix = loaded->ns_prefix;
+    }
+    enabled = feature_enabled (instance, feature_module (instance, prefix, (char *) model,
+                                                         module_prefix), name);
+    if (model)
+        xmlFree (model);
+    g_free (prefix);
+    return enabled;
+}
+
+/**
+ * Whether a schema was loaded from a table of modules and their features
+ */
+bool
+sch_has_features (sch_instance *instance)
+{
+    return instance && instance->features;
 }
 
 /**
@@ -892,7 +1292,7 @@ sch_ref (sch_instance *instance)
 sch_instance *
 sch_load_with_model_list_filename (const char *path, const char *model_list_filename)
 {
-    return _sch_load (path, model_list_filename);
+    return _sch_load (path, model_list_filename, NULL);
 }
 
 static void
@@ -953,6 +1353,10 @@ sch_free (sch_instance * instance)
 {
     if (instance && g_atomic_int_dec_and_test (&instance->refcount))
     {
+        if (instance->features)
+            g_hash_table_destroy (instance->features);
+        if (instance->prefixes)
+            g_hash_table_destroy (instance->prefixes);
         if (instance->models_list)
             sch_free_loaded_models (instance->models_list);
         if (instance->doc)
@@ -2775,7 +3179,9 @@ sch_check_condition (sch_node *node, GNode *root, int flags, char **path, char *
 {
     xmlChar *when_clause = xmlGetProp ((xmlNode *) node, BAD_CAST "when");
     xmlChar *must_clause = xmlGetProp ((xmlNode *) node, BAD_CAST "must");
-    xmlChar *if_feature = xmlGetProp ((xmlNode *) node, BAD_CAST "if-feature");
+
+    /* There is no if-feature to check: a node whose if-feature is false is
+       left out when the models are loaded */
     if (when_clause)
     {
         if (root)
@@ -2792,15 +3198,6 @@ sch_check_condition (sch_node *node, GNode *root, int flags, char **path, char *
         *condition = g_strdup ((char *) must_clause);
         DEBUG (flags, "must_clause <%s - %s>\n", *path, must_clause);
         xmlFree (must_clause);
-    }
-
-    if (if_feature)
-    {
-        if (root)
-            *path = apteryx_node_path (root);
-        *condition = g_strdup_printf ("if-feature(%s)", (char *) if_feature);
-        DEBUG (flags, "if_feature <%s - %s>\n", *path, if_feature);
-        xmlFree (if_feature);
     }
 }
 
