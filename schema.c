@@ -3814,7 +3814,7 @@ _sch_traverse_nodes (sch_instance * instance, sch_node * schema, GNode * parent,
 
     if (sch_is_leaf (schema))
     {
-        if ((!child && flags & SCH_F_ADD_MISSING_NULL))
+        if (!child && flags & SCH_F_ADD_MISSING_NULL && g_strcmp0 (name, "*") != 0)
         {
             child = APTERYX_LEAF (parent, name, g_strdup (""));
             name = NULL;
@@ -3893,6 +3893,12 @@ _sch_traverse_nodes (sch_instance * instance, sch_node * schema, GNode * parent,
         while (child)
         {
             GNode *next = child->next;
+            /* An empty list holds a single unnamed entry */
+            if (!child->data)
+            {
+                child = next;
+                continue;
+            }
             for (sch_node *s = sch_node_child_first (schema); s; s = sch_node_next_sibling (s))
             {
                 rc = _sch_traverse_nodes (instance, s, child, flags);

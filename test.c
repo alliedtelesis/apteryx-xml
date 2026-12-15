@@ -1260,6 +1260,100 @@ test_json_keyless_list (void)
 }
 
 void
+test_json_empty_lists (void)
+{
+    const char *json = "{\"settings\":{\"priority\":2,\"users\":[]},"
+        "\"animals\":{\"animal\":[{\"name\":\"cat\",\"toys\":{\"toy\":[]}}]}}";
+    sch_instance *schema = sch_load (TEST_SCHEMA_PATH);
+    GNode *tree, *node;
+    json_t *in;
+
+    CU_ASSERT (schema != NULL);
+    if (!schema)
+        return;
+
+    /* Empty lists and leaf-lists each parse to one unnamed entry */
+    in = json_loads (json, 0, NULL);
+    tree = sch_json_to_gnode (schema, sch_lookup (schema, "/test"), in,
+                              SCH_F_JSON_ARRAYS | SCH_F_JSON_TYPES);
+    json_decref (in);
+    CU_ASSERT (tree != NULL);
+    if (tree)
+    {
+        CU_ASSERT (g_strcmp0 (APTERYX_NAME (tree), "/") == 0);
+        CU_ASSERT (g_node_n_children (tree) == 2);
+        CU_ASSERT (g_node_n_children (tree_child (tree, "settings")) == 2);
+        CU_ASSERT (g_strcmp0 (tree_value (tree, "settings/priority"), "2") == 0);
+        node = tree_child (tree, "settings/users");
+        CU_ASSERT (node && g_node_n_children (node) == 1);
+        CU_ASSERT (node && node->children->data == NULL && !node->children->children);
+        CU_ASSERT (g_node_n_children (tree_child (tree, "animals/animal/cat")) == 2);
+        CU_ASSERT (g_strcmp0 (tree_value (tree, "animals/animal/cat/name"), "cat") == 0);
+        node = tree_child (tree, "animals/animal/cat/toys/toy");
+        CU_ASSERT (node && g_node_n_children (node) == 1);
+        CU_ASSERT (node && node->children->data == NULL && !node->children->children);
+        apteryx_free_tree (tree);
+    }
+
+    sch_free (schema);
+}
+
+void
+test_traverse_empty_lists (void)
+{
+    sch_instance *schema = sch_load (TEST_SCHEMA_PATH);
+    GNode *tree, *users;
+    json_t *in;
+
+    CU_ASSERT (schema != NULL);
+    if (!schema)
+        return;
+
+    /* An empty list in a replaced container keeps its unnamed entry, and gains nothing */
+    in = json_loads ("{\"settings\":{\"priority\":2,\"users\":[]}}", 0, NULL);
+    tree = sch_json_to_gnode (schema, sch_lookup (schema, "/test"), in,
+                              SCH_F_JSON_ARRAYS | SCH_F_JSON_TYPES);
+    json_decref (in);
+    CU_ASSERT (tree != NULL);
+    if (tree)
+    {
+        CU_ASSERT (sch_traverse_tree (schema, sch_lookup (schema, "/test"), tree,
+                                      SCH_F_ADD_MISSING_NULL));
+        users = apteryx_find_child (apteryx_find_child (tree, "settings"), "users");
+        CU_ASSERT (users && g_node_n_children (users) == 1);
+        CU_ASSERT (users && users->children->data == NULL && !users->children->children);
+        apteryx_free_tree (tree);
+    }
+
+    sch_free (schema);
+}
+
+void
+test_traverse_replaced_empty_lists (void)
+{
+    const char *paths[] = { "/test/settings/users", "/test/animals/animal/cat/toys/toy" };
+    sch_instance *schema = sch_load (TEST_SCHEMA_PATH);
+    GNode *tree;
+
+    CU_ASSERT (schema != NULL);
+    if (!schema)
+        return;
+
+    /* A replaced empty list or leaf-list keeps its unnamed entry, and gains nothing */
+    for (int i = 0; i < 2; i++)
+    {
+        tree = APTERYX_NODE (NULL, g_strdup ("/"));
+        APTERYX_NODE (tree, NULL);
+        sch_traverse_tree (schema, sch_lookup (schema, paths[i]), tree, SCH_F_ADD_MISSING_NULL);
+        CU_ASSERT (g_node_n_children (tree) == 1);
+        CU_ASSERT (tree->children->data == NULL && !tree->children->children);
+        apteryx_free_tree (tree);
+    }
+
+    sch_free (schema);
+}
+
+void
 test_schema_operations (void)
 {
     const char *xml = "<?xml version='1.0' encoding='UTF-8'?>\n"
@@ -1558,6 +1652,9 @@ CU_TestInfo tests_lua[] = {
     {"pattern with alternatives", test_pattern_alternatives},
     {"conditions on empty data", test_conditions_empty_data},
     {"json keyless list", test_json_keyless_list},
+    {"json empty lists", test_json_empty_lists},
+    {"traverse empty lists", test_traverse_empty_lists},
+    {"traverse replaced empty lists", test_traverse_replaced_empty_lists},
     {"schema operations", test_schema_operations},
     {"path key with reserved chars", test_path_key_with_reserved_chars},
     {"path reserved chars not writable", test_path_reserved_chars_not_writable},
