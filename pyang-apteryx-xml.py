@@ -37,6 +37,135 @@ def pyang_plugin_init():
     plugin.register_plugin(ApteryxXMLPlugin())
 
 
+# A YANG pattern is an XSD regular expression (RFC 7950 9.4.5), and an Apteryx-XML
+# one a POSIX extended regular expression. Where the two are written differently
+# an XSD pattern still compiles as a POSIX one, but means something else: in a
+# POSIX bracket expression a backslash is just a character, so "[a-z\-_]" is 'a'
+# to 'z' and '\' to '_', with no '-'; and "\d" is a 'd'.
+
+# What an XSD multi-character escape matches, as the content of a POSIX bracket
+# expression. Only ASCII is considered.
+XSD_CLASSES = {
+    'd': '0-9',
+    's': ' \t\n\r',
+    # Everything but punctuation, separators and control characters
+    'w': '[:alnum:]$+<=>^`|~',
+}
+XSD_CATEGORIES = {
+    'L': '[:alpha:]',
+    'Lu': '[:upper:]',
+    'Ll': '[:lower:]',
+    'N': '[:digit:]',
+    'Nd': '[:digit:]',
+    'Z': ' ',
+    'Zs': ' ',
+}
+# The characters that XSD single-character escapes stand for
+XSD_CHARS = {'n': '\n', 'r': '\r', 't': '\t'}
+XSD_CHARS.update((c, c) for c in '\\|.?*+(){}[]-^$')
+
+
+def xsd_class(pattern, i):
+    """What the XSD multi-character escape at pattern[i] (the character after
+    the backslash) matches: the content of a POSIX bracket expression, whether it
+    is everything else that matches, and where the escape ends."""
+    c = pattern[i:i + 1]
+    if c.lower() in XSD_CLASSES:
+        return XSD_CLASSES[c.lower()], c.isupper(), i + 1
+    if c in ('p', 'P') and pattern[i + 1:i + 2] == '{':
+        end = pattern.find('}', i)
+        if end > 0 and pattern[i + 2:end] in XSD_CATEGORIES:
+            return XSD_CATEGORIES[pattern[i + 2:end]], c == 'P', end + 1
+        raise ValueError('\\%s is not supported' % pattern[i:end + 1 if end > 0 else None])
+    raise ValueError('\\%s is not supported' % c)
+
+
+def xsd_bracket_to_posix(pattern, i):
+    """The POSIX bracket expression for the XSD character class at pattern[i] (the
+    character after the '['), and where the class ends."""
+
+    def char(i):
+        # One character of the class, which may be escaped
+        c = pattern[i:i + 1]
+        if c == '\\' and pattern[i + 1:i + 2] in XSD_CHARS:
+            return XSD_CHARS[pattern[i + 1]], i + 2
+        if c == '[' or (c == '-' and pattern[i + 1:i + 2] == '['):
+            raise ValueError('a class in a character class is not supported')
+        if c in ('', ']', '\\'):
+            raise ValueError('a character class is not complete')
+        return c, i + 1
+
+    negate = pattern[i:i + 1] == '^'
+    if negate:
+        i += 1
+    start = i
+    body = ''
+    alone = set()
+    while pattern[i:i + 1] not in ('', ']'):
+        c = pattern[i]
+        # A hyphen is itself at the start and at the end
+        if c == '-' and (i == start or pattern[i + 1:i + 2] == ']'):
+            alone.add('-')
+            i += 1
+            continue
+        # A multi-character escape. One that matches everything else cannot be
+        # part of a bracket expression
+        if c == '\\' and pattern[i + 1:i + 2] not in XSD_CHARS:
+            content, negated, i = xsd_class(pattern, i + 1)
+            if negated:
+                raise ValueError('\\%s in a character class is not supported' % pattern[i - 1])
+            body += content
+            continue
+        # A character, or the start of a range
+        c, i = char(i)
+        if pattern[i:i + 1] == '-' and pattern[i + 1:i + 2] != ']':
+            hi, i = char(i + 1)
+            if c in '[]^-' or hi in '[]-':
+                raise ValueError('the range %s-%s is not supported' % (c, hi))
+            body += c + '-' + hi
+        elif c in '[]^-':
+            alone.add(c)
+        else:
+            body += c
+    if pattern[i:i + 1] != ']' or not (body or alone):
+        raise ValueError('a character class is not complete')
+
+    # In a bracket expression a ']' is itself only at the start, a '^' anywhere but
+    # the start, and a '-' at the end. A '[' is kept away from a following ':',
+    # '.' or '='
+    if alone - set('-') == set('^') and not negate and not body:
+        return ('[-^]' if '-' in alone else '\\^'), i + 1
+    return '[%s%s%s%s%s%s]' % ('^' if negate else '', ']' if ']' in alone else '', body,
+                               '[' if '[' in alone else '', '^' if '^' in alone else '',
+                               '-' if '-' in alone else ''), i + 1
+
+
+def xsd_to_posix(pattern):
+    """The POSIX extended regular expression for an XSD one. '^' and '$' are left
+    as they are: XSD has no anchors, but models are written as if they anchor.
+    Raises a ValueError that says why for a pattern that is not understood."""
+    out = ''
+    i = 0
+    while i < len(pattern):
+        c = pattern[i]
+        if c == '\\':
+            escaped = XSD_CHARS.get(pattern[i + 1:i + 2])
+            if escaped is None:
+                content, negated, i = xsd_class(pattern, i + 1)
+                out += '[%s%s]' % ('^' if negated else '', content)
+                continue
+            # A backslash does not help the characters that are not special in POSIX
+            out += escaped if escaped in '\n\r\t-' else '\\' + escaped
+            i += 2
+        elif c == '[':
+            bracket, i = xsd_bracket_to_posix(pattern, i + 1)
+            out += bracket
+        else:
+            out += c
+            i += 1
+    return out
+
+
 def regex_for_range(start, end, verbose=False):
 
     import re
@@ -780,6 +909,15 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
             return patt
         return None
 
+    def posix_pattern(self, npatt):
+        """The pattern of a YANG pattern statement, as a POSIX regular expression"""
+        try:
+            return xsd_to_posix(npatt.arg)
+        except ValueError as e:
+            sys.stderr.write("%s: warning: pattern \"%s\" is not converted to POSIX: %s\n" %
+                             (npatt.pos, npatt.arg, e))
+            return npatt.arg
+
     def length_to_pattern(self, length):
         """A pattern for a string length restriction, e.g. "1..64 | 128" """
         parts = []
@@ -867,7 +1005,7 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
                     npatt = ut.search_one("pattern") 
 
                     if npatt:
-                        patterns.append(f"({npatt.arg})")
+                        patterns.append(f"({self.posix_pattern(npatt)})")
                     elif ut.arg == "enumeration":
                         # Its names, and the values they are stored as
                         enum_names = []
@@ -987,7 +1125,7 @@ class ApteryxXMLPlugin(plugin.PyangPlugin):
                 npatt = restriction("pattern")
                 nlen = restriction("length")
                 if npatt is not None:
-                    res.attrib["pattern"] = npatt.arg
+                    res.attrib["pattern"] = self.posix_pattern(npatt)
                 elif nlen is not None:
                     res.attrib["pattern"] = self.length_to_pattern(nlen.arg)
 

@@ -57,8 +57,9 @@ def assert_xml_equal(actual, expected):
         raise AssertionError(f"XML mismatch:\n{diff}")
 
 
-def pyang(yang, format="tree", extra_args=None, files=None):
-    """Run pyang on yang; files are other modules ({name: yang}) it can find"""
+def pyang(yang, format="tree", extra_args=None, files=None, stderr=None):
+    """Run pyang on yang; files are other modules ({name: yang}) it can find, and
+    stderr a list to add what it wrote to stderr to"""
     output = ""
     with tempfile.NamedTemporaryFile(dir="/tmp", delete=False, mode="w", suffix=".yang") as tmp_file, \
             tempfile.TemporaryDirectory() as tmp_dir:
@@ -78,4 +79,6 @@ def pyang(yang, format="tree", extra_args=None, files=None):
         )
         assert result.returncode == 0, f"pyang failed: {result.stderr}"
         output = result.stdout
+        if stderr is not None:
+            stderr.append(result.stderr)
     return output
