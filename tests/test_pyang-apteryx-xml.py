@@ -123,9 +123,9 @@ def test_xml_decimal64():
 
 
 def test_xml_pattern_string():
-    yang = Module("example", children=[Leaf("test", "string", pattern="[a-zA-Z0-9\\-]+")]).render()
+    yang = Module("example", children=[Leaf("test", "string", pattern="[a-zA-Z0-9\\-_]+")]).render()
     print(yang)
-    expected = dict_to_xml("example", [{"name": "test", "mode": "rw", "pattern": "[a-zA-Z0-9\\-]+"}])
+    expected = dict_to_xml("example", [{"name": "test", "mode": "rw", "pattern": "[a-zA-Z0-9_-]+"}])
     output = pyang(yang, format="apteryx-xml")
     assert_xml_equal(output, expected)
 
@@ -140,11 +140,11 @@ def test_xml_two_pattern_string():
 
 def test_xml_typedef():
     yang = Module("example", children=[
-        Typedef("test-type", "string", pattern="[a-zA-Z0-9\\-]+"),
+        Typedef("test-type", "string", pattern="[a-zA-Z0-9\\-_]+"),
         Leaf("test", "test-type")
     ]).render()
     print(yang)
-    expected = dict_to_xml("example", [{"name": "test", "mode": "rw", "pattern": "[a-zA-Z0-9\\-]+"}])
+    expected = dict_to_xml("example", [{"name": "test", "mode": "rw", "pattern": "[a-zA-Z0-9_-]+"}])
     output = pyang(yang, format="apteryx-xml")
     assert_xml_equal(output, expected)
 

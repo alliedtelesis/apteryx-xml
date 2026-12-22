@@ -157,6 +157,12 @@ api.test.list('cat_nip').sub_list('horse').i_d = nil
 * YANG leaf-lists are subtly different to Apteryx-XML simple lists in that there is no name/value pair
 * YANG has no concept of visibility, so mode=h becomes mode=r
 * Apteryx-XML does not support range (all checking is via regex patterns)
+* An Apteryx-XML pattern is a POSIX extended regular expression, and a YANG pattern an XSD one. From YANG to
+  Apteryx-XML the XSD escapes are rewritten as POSIX: `\d`, `\s`, `\w`, `\p{L}`, `\p{N}` (and `\D`, `\S`, `\W`,
+  `\P{..}` outside a character class), `\n`, `\r`, `\t`, and an escaped character such as `\-` in a character
+  class (`[a-z\-_]` becomes `[a-z_-]`). Only ASCII is considered. `^` and `$` are left to anchor, as in POSIX. A
+  pattern with anything else that is not POSIX (`\i`, `\c`, other categories, class subtraction) is kept as it is,
+  with a warning
 
 *From YANG to Apteryx-XML*
 
